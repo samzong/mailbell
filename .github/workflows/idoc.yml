@@ -7,7 +7,7 @@ on:
   push:
     branches:
       - main
-      - website
+      - docs/github-pages
 
 permissions:
   contents: write
@@ -57,7 +57,7 @@ jobs:
 
       - name: Deploy
         uses: peaceiris/actions-gh-pages@v4
-        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/website'
+        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/docs/github-pages'
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           publish_dir: ./dist
