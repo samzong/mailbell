@@ -1,10 +1,10 @@
 # Browser and Profile Routing Design
 
-Status: implemented
+Status: implemented with known limitations
 
 ## Summary
 
-Mailbell should support per-account Webmail opening preferences:
+Mailbell supports per-account Webmail opening preferences:
 
 - default: open Gmail with the system default browser, preserving current behavior
 - per account: open Gmail with a selected browser installed on this Mac
@@ -14,13 +14,17 @@ This is valuable for multi-account Gmail users because Mailbell can notify for a
 
 ## Current Behavior
 
-The current implementation stores only generic provider Webmail URLs:
+The current implementation stores an optional Webmail opening preference on each `MailAccount`:
 
-- `GmailProvider.webmailURL` is `https://mail.google.com/`.
-- Notification payloads include `webmailURL` and `accountID`.
-- Notification clicks call `NSWorkspace.shared.open(url)`, so macOS chooses the system default browser.
+- `nil` preference means system default browser.
+- `.application(bundleIdentifier:appPath:)` stores the selected browser bundle identifier and its current app path.
+- `chromeProfileDirectory` stores an optional Chrome profile directory name such as `Default` or `Profile 2`.
+- `GmailProvider.webmailURL` remains `https://mail.google.com/`; Mailbell still opens generic Gmail Web, not account-specific URLs.
+- Notification payloads include both `webmailURL` and `accountID`.
+- Notification clicks route through the account-aware Webmail opener when the app can resolve the account.
+- If account lookup fails, old notifications still fall back to the stored `webmailURL`.
 
-The current product design explicitly defers account-directed browser/profile routing. That remains correct for the first multi-account release, but it is now the right next feature if Mailbell is expected to handle multiple real Gmail sessions.
+Known limitation: the opener currently trusts the stored `appPath`. If the selected browser is moved or reinstalled at a new path while keeping the same bundle identifier, Settings may still rediscover it by bundle identifier but opening can fall back to the system default browser until the user saves the preference again.
 
 ## Goals
 
@@ -77,11 +81,11 @@ Chrome can be launched with command-line profile selection:
 
 This is browser-specific behavior. It should not be generalized to all browsers.
 
-## Proposed Model
+## Implemented Model
 
-Add an optional Webmail opening preference to `MailAccount`.
+`MailAccount` has an optional Webmail opening preference.
 
-Conceptual shape:
+Implemented shape:
 
 ```swift
 struct WebmailOpenPreference: Codable, Equatable {
@@ -91,7 +95,7 @@ struct WebmailOpenPreference: Codable, Equatable {
 
 enum BrowserSelection: Codable, Equatable {
     case systemDefault
-    case application(bundleIdentifier: String, appURLBookmark: Data?)
+    case application(bundleIdentifier: String, appPath: String)
 }
 ```
 
@@ -100,12 +104,13 @@ Implementation notes:
 - `nil` preference must mean current behavior: system default browser.
 - Store preferences in `UserDefaults` with the existing account metadata.
 - Do not store anything in Keychain; browser/profile choices are not secrets.
-- Prefer bundle identifier plus app URL. Bundle id handles normal app moves; app URL helps launch the exact selected app when available.
-- Use secure-scoped bookmarks only if sandboxing is later introduced. The current app is not sandboxed.
+- The bundle identifier is used to match saved preferences against rediscovered browser candidates in Settings.
+- The opener currently uses the stored app path to launch the selected browser.
+- Secure-scoped bookmarks are not used. Add them only if sandboxing is introduced.
 
 ## Browser Discovery
 
-Add a small service, `BrowserRegistry`:
+`BrowserRegistry` provides browser discovery:
 
 - Input: `https://mail.google.com/`
 - Output: sorted browser candidates
@@ -118,15 +123,16 @@ Add a small service, `BrowserRegistry`:
 Discovery rules:
 
 - Use `NSWorkspace.shared.urlsForApplications(toOpen:)` for generic candidates.
-- Filter out non-browser helper apps if needed by bundle id allowlist or app metadata.
+- Filter candidates with a browser bundle identifier allowlist.
 - Always include `System Default` as the first option.
 - Detect Google Chrome by bundle id `com.google.Chrome`.
+- Only `com.google.Chrome` currently gets Chrome profile controls.
 
 Do not hardcode only `/Applications`. Users may install browsers under `~/Applications`.
 
 ## Chrome Profile Discovery
 
-Add a small service, `ChromeProfileStore`:
+`ChromeProfileStore` provides Chrome profile discovery:
 
 - Locate `~/Library/Application Support/Google/Chrome/Local State`.
 - Parse JSON field `profile.info_cache`.
@@ -134,7 +140,6 @@ Add a small service, `ChromeProfileStore`:
   - directory name: `Default`, `Profile 2`, etc.
   - display name: `name`
   - optional signed-in username: `user_name`
-  - optional hosted domain
 - Exclude obvious non-user profiles:
   - `Guest Profile`
   - `System Profile`
@@ -143,12 +148,13 @@ The directory name is the stable launch value. Display names are UI labels only 
 
 Failure behavior:
 
-- If `Local State` is missing or unreadable, show no profile choices and allow Chrome without explicit profile.
-- If a saved profile directory no longer exists, show a warning on that account and fall back to Chrome without `--profile-directory` or to system default if Chrome is missing.
+- If `Local State` is missing or unreadable, show only `Default (no explicit profile)` and allow Chrome without an explicit profile.
+- If a saved profile directory is not found in `Local State`, keep it selectable as a missing option and show a warning on that account.
+- When opening with a missing saved profile directory, fall back to opening Chrome without `--profile-directory`; if the selected browser app is missing or cannot open, fall back to the system default browser.
 
 ## Opening Strategy
 
-Add `WebmailOpener`.
+`WebmailOpener` owns browser/profile opening.
 
 Inputs:
 
@@ -170,22 +176,21 @@ Cases:
    - Fall back to system default on failure.
 
 4. Google Chrome selected with profile
-   - Launch Chrome's executable directly or use `OpenConfiguration.arguments` with:
+   - Verify the profile directory still exists under the Chrome user data directory.
+   - Launch Chrome's executable directly with:
 
 ```text
 --profile-directory=<saved profile directory>
 https://mail.google.com/
 ```
 
-The implementation should verify which path is more reliable on macOS when Chrome is already running. If `NSWorkspace.OpenConfiguration.arguments` does not consistently route URLs to the selected running Chrome profile, use the Chrome executable path:
+The executable path is derived from the selected app path:
 
 ```text
 Google Chrome.app/Contents/MacOS/Google Chrome
 ```
 
-with `Process`.
-
-Use the narrowest implementation that proves reliable in manual testing.
+and launched with `Process`.
 
 ## Notification Flow
 
@@ -214,6 +219,7 @@ UI rules:
 - Existing accounts should show `System Default` until changed.
 - Chrome profile picker appears only for Chrome.
 - Missing saved browser/profile should show a small account-level warning.
+- The profile picker always includes `Default (no explicit profile)` before discovered profile directories.
 - Avoid exposing raw filesystem paths unless needed for debugging.
 
 ## Error Handling
@@ -246,19 +252,19 @@ With it:
 - no email-client scope is added
 - no additional Google API or OAuth scope is needed
 
-For single-account users, the feature has low value and should stay invisible by default.
+For single-account users, the default remains system browser behavior unless they change the account's Webmail preference.
 
 ## Impact
 
-Expected touched areas:
+Touched areas:
 
 - `Sources/Mailbell/Account/MailAccount.swift`
-- `Sources/Mailbell/Account/AccountStore.swift`
 - `Sources/Mailbell/App/AppState.swift`
 - `Sources/Mailbell/App/MailbellApp.swift`
 - `Sources/Mailbell/Notify/NotificationManager.swift`
-- new service files for browser discovery, Chrome profile discovery, and opening
-- tests for account decoding, profile parsing, and opener decisions
+- `Sources/Mailbell/Service/AccountSupervisor.swift`
+- service files for browser discovery, Chrome profile discovery, preferences, and opening
+- tests for account decoding, browser preference generation, missing picker options, and Chrome profile parsing
 
 No expected changes:
 
@@ -271,8 +277,8 @@ No expected changes:
 Risk:
 
 - Chrome profile opening may behave differently when Chrome is already running.
-- Browser discovery may include URL handlers that are not useful browsers.
-- Saved app URLs may become stale after app deletion or move.
+- Browser discovery is intentionally allowlisted and may omit a browser until its bundle identifier is added.
+- Saved app paths may become stale after app deletion or move.
 - Chrome `Local State` is browser-private data and may change format.
 
 ## Verification Plan
@@ -280,10 +286,16 @@ Risk:
 Automated:
 
 - old `MailAccount` JSON decodes with `webmailOpenPreference == nil`
-- account save/load preserves browser preference
+- account coding preserves browser preference
 - Chrome `Local State` fixture parses profile directory, display name, and username
 - guest/system profiles are excluded
-- opener decision chooses system default, selected app, selected Chrome profile, and fallback paths
+- browser preference generation clears Chrome profile values for non-Chrome browsers
+- missing saved browser/profile options stay visible in Settings picker data
+
+Not yet automated:
+
+- `WebmailOpener` system default, selected app, Chrome profile, and fallback paths
+- notification click end-to-end routing through `UNUserNotificationCenter`
 
 Manual on macOS:
 
@@ -315,6 +327,7 @@ For notification click behavior, verify with a bundled app, not only `swift run`
 
 ## Deferred Work
 
+- Resolve selected browser app moves/reinstalls by bundle identifier before falling back to the system default browser.
 - Gmail `authuser` URL support.
 - Gmail thread deep links.
 - Safari profile support.
