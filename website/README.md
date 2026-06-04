@@ -58,9 +58,9 @@ For OAuth application domain fields, use this site:
 
 | Field | URL |
 | --- | --- |
-| Application home page | https://samzong.github.io/mailbell/ |
-| Privacy policy | https://samzong.github.io/mailbell/privacy.html |
-| Terms of service | https://samzong.github.io/mailbell/terms.html |
+| Application home page | https://mailbell.samzong.me/ |
+| Privacy policy | https://mailbell.samzong.me/privacy.html |
+| Terms of service | https://mailbell.samzong.me/terms.html |
 
 ## What Mailbell does not do
 
