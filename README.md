@@ -52,7 +52,7 @@ Tokens are stored in the macOS Keychain. Use the menu's `Disconnect` to remove t
 
 ## Release
 
-Releases are tag-driven. Push a version tag and GitHub Actions will build, verify, and publish the DMG:
+Releases are tag-driven. Before tagging, set `Resources/Info.plist` `CFBundleShortVersionString` to the full version without `v`. Include any prerelease suffix. Push the matching version tag to build, verify, and publish `Mailbell-{version}-arm64.dmg`:
 
 ```bash
 git tag v0.1.0

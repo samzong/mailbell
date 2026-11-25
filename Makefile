@@ -9,13 +9,14 @@ BUNDLE_ID  := com.samzong.mailbell
 BUILD_DIR  := .build
 APP_BUNDLE := /Applications/$(APP_NAME).app
 INFO_PLIST := Resources/Info.plist
+VERSION    := $(shell /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' $(INFO_PLIST))
 APP_ICON   := Resources/AppIcon.icns
 ASSETS     := Resources/Assets.xcassets
 ARCH       ?= arm64
 
 DMG_DIR     := $(BUILD_DIR)/dmg
 DMG_STAGING := $(DMG_DIR)/staging
-DMG_PATH    := $(BUILD_DIR)/$(APP_NAME)-$(ARCH).dmg
+DMG_PATH    := $(BUILD_DIR)/$(APP_NAME)-$(VERSION)-$(ARCH).dmg
 
 # Ad-hoc signing by default (identity "-"); no Apple Developer account needed.
 # Override CODE_SIGN_IDENTITY only if you later get a Developer ID certificate.
