@@ -1,0 +1,30 @@
+name: Validate macOS app
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build and test
+        run: |
+          make build
+          make test
+
+      - name: Build and verify DMG
+        env:
+          MAILBELL_GOOGLE_CLIENT_ID: packaging-smoke-test
+          MAILBELL_GOOGLE_CLIENT_SECRET: packaging-smoke-test
+        run: |
+          set -euo pipefail
+          version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Resources/Info.plist)"
+          make dmg
+          hdiutil verify ".build/Mailbell-$version-arm64.dmg"
