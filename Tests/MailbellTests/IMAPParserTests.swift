@@ -52,4 +52,25 @@ final class IMAPParserTests: XCTestCase {
 
         XCTAssertNil(header)
     }
+
+    func testParsesExpungeAndSearchUIDs() {
+        XCTAssertEqual(IMAPParser.parseExpunge("* 7 EXPUNGE"), 7)
+        XCTAssertNil(IMAPParser.parseExpunge("* 7 EXISTS"))
+        XCTAssertEqual(IMAPParser.parseSearchUIDs("* SEARCH 12 15 42"), [12, 15, 42])
+        XCTAssertEqual(IMAPParser.parseSearchUIDs("* SEARCH"), [])
+        XCTAssertNil(IMAPParser.parseSearchUIDs("A0001 OK SEARCH completed"))
+    }
+
+    func testParsesFetchAttributesOnTrailingLine() {
+        let raw = "From: Bob <bob@example.com>\r\nSubject: Trailing\r\nDate: Tue, 02 Jun 2026 12:00:00 +0000\r\n\r\n"
+        let header = IMAPParser.parseFetch(
+            firstLine: "* 4 FETCH (BODY[HEADER.FIELDS (FROM SUBJECT DATE)] {\(raw.utf8.count)}",
+            trailingLine: " UID 777 X-GM-THRID 999888)",
+            headerBlock: Data(raw.utf8)
+        )
+
+        XCTAssertEqual(header?.uid, 777)
+        XCTAssertEqual(header?.gmThreadId, "999888")
+        XCTAssertEqual(header?.subject, "Trailing")
+    }
 }

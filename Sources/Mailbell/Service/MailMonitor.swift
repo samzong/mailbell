@@ -125,7 +125,7 @@ final class MailMonitor {
         while !Task.isCancelled {
             let event = try await client.idle(timeout: idleTimeout)
             switch event {
-            case .timedOut:
+            case .timedOut, .expunged, .mailboxChanged:
                 continue // re-arm IDLE
             case .newMessages:
                 try await fetchAndNotify(client: client)
@@ -147,14 +147,14 @@ final class MailMonitor {
     // MARK: - Tokens
 
     private func validAccessToken() async throws -> String {
-        guard let tokens = store.loadTokens(), let refresh = tokens.refreshToken else {
+        guard let tokens = try store.loadTokens(), let refresh = tokens.refreshToken else {
             throw OAuthClient.OAuthError.noRefreshToken
         }
         if tokens.isAccessTokenValid, !tokens.accessToken.isEmpty {
             return tokens.accessToken
         }
         let refreshed = try await oauth.refresh(refreshToken: refresh)
-        store.save(tokens: refreshed)
+        try store.save(tokens: refreshed)
         return refreshed.accessToken
     }
 

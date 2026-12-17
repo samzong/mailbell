@@ -1,11 +1,17 @@
 import Foundation
 
 enum IMAPParser {
-    static func parseFetch(firstLine: String, headerBlock: Data) -> MessageHeader? {
+    /// Parses a FETCH response whose attributes may appear before or after the
+    /// header literal (`firstLine` and `trailingLine`). Header bytes are never
+    /// scanned for IMAP attributes.
+    ///
+    /// Trailing-line attribute parsing adapted from martonpaulo/mailbell (MIT).
+    static func parseFetch(firstLine: String, trailingLine: String = "", headerBlock: Data) -> MessageHeader? {
         guard parseLiteralSize(firstLine) != nil else { return nil }
 
-        let uid = parseNumber(in: firstLine, key: "UID") ?? 0
-        let thrid = parseToken(in: firstLine, key: "X-GM-THRID")
+        let attributes = trailingLine.isEmpty ? firstLine : "\(firstLine) \(trailingLine)"
+        let uid = parseNumber(in: attributes, key: "UID") ?? 0
+        let thrid = parseToken(in: attributes, key: "X-GM-THRID")
         let raw = String(bytes: headerBlock, encoding: .utf8) ?? ""
         let fields = parseHeaderFields(raw)
 
@@ -21,9 +27,20 @@ enum IMAPParser {
     static func parseUntagged(_ line: String, suffix: String) -> Int? {
         guard line.hasPrefix("* ") else { return nil }
         let parts = line.dropFirst(2).split(separator: " ")
-        guard parts.count >= 2, parts[1].uppercased() == suffix,
+        guard parts.count >= 2, parts[1].uppercased() == suffix.uppercased(),
               let value = Int(parts[0]) else { return nil }
         return value
+    }
+
+    static func parseExpunge(_ line: String) -> Int? {
+        parseUntagged(line, suffix: "EXPUNGE")
+    }
+
+    static func parseSearchUIDs(_ line: String) -> [Int]? {
+        guard line.hasPrefix("* ") else { return nil }
+        let parts = line.dropFirst(2).split(separator: " ")
+        guard let command = parts.first, command.uppercased() == "SEARCH" else { return nil }
+        return parts.dropFirst().compactMap { Int($0) }
     }
 
     static func parseBracket(_ line: String, key: String) -> Int? {

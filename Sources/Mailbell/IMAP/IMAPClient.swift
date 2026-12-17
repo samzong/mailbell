@@ -1,24 +1,37 @@
 import Foundation
 
+protocol IMAPClientTransport: Sendable {
+    func connect() async throws
+    func cancel()
+    func send(_ line: String) async throws
+    func sendRaw(_ text: String) async throws
+    func readLine() async throws -> String
+    func readBytes(_ count: Int) async throws -> Data
+}
+
 /// High-level Gmail IMAP client: XOAUTH2 auth, mailbox select, IDLE, and header
-/// fetch. Built on top of the line-oriented `IMAPConnection`.
+/// fetch. Built on top of a line-oriented `IMAPClientTransport`.
 final class IMAPClient {
-    enum IMAPError: Error, LocalizedError {
+    enum IMAPError: Error, LocalizedError, Equatable {
         case authFailed(String)
         case selectFailed(String)
         case unexpected(String)
+        case timedOut
 
         var errorDescription: String? {
             switch self {
             case .authFailed(let detail): return "IMAP authentication failed: \(detail)"
             case .selectFailed(let detail): return "IMAP SELECT failed: \(detail)"
             case .unexpected(let detail): return "Unexpected IMAP response: \(detail)"
+            case .timedOut: return "IMAP server did not respond in time."
             }
         }
     }
 
-    enum IdleEvent {
+    enum IdleEvent: Equatable, Sendable {
         case newMessages(exists: Int)
+        case expunged(sequenceNumber: Int)
+        case mailboxChanged
         case timedOut
     }
 
@@ -33,11 +46,77 @@ final class IMAPClient {
         }
     }
 
-    private let connection: IMAPConnection
+    private final class TimeoutFlag: @unchecked Sendable {
+        private let lock = NSLock()
+        private var didTimeOut = false
+
+        func markTimedOut() {
+            lock.lock()
+            didTimeOut = true
+            lock.unlock()
+        }
+
+        var isTimedOut: Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            return didTimeOut
+        }
+    }
+
+    private final class LockedTask: @unchecked Sendable {
+        private let lock = NSLock()
+        private var task: Task<Void, Never>?
+        private var cancelled = false
+
+        func store(_ task: Task<Void, Never>) {
+            lock.lock()
+            let alreadyCancelled = cancelled
+            if !alreadyCancelled {
+                self.task = task
+            }
+            lock.unlock()
+            if alreadyCancelled {
+                task.cancel()
+            }
+        }
+
+        func cancel() {
+            lock.lock()
+            cancelled = true
+            let task = self.task
+            self.task = nil
+            lock.unlock()
+            task?.cancel()
+        }
+    }
+
+    private let connection: any IMAPClientTransport
+    private let commandTimeout: TimeInterval
+    private let doneResponseTimeout: TimeInterval
     private var tagCounter = 0
 
-    init(host: String = "imap.gmail.com", port: UInt16 = 993) {
+    static let defaultCommandTimeout: TimeInterval = 30
+    static let defaultDoneResponseTimeout: TimeInterval = 15
+
+    init(
+        host: String = "imap.gmail.com",
+        port: UInt16 = 993,
+        commandTimeout: TimeInterval = IMAPClient.defaultCommandTimeout,
+        doneResponseTimeout: TimeInterval = IMAPClient.defaultDoneResponseTimeout
+    ) {
         connection = IMAPConnection(host: host, port: port)
+        self.commandTimeout = commandTimeout
+        self.doneResponseTimeout = doneResponseTimeout
+    }
+
+    init(
+        connection: any IMAPClientTransport,
+        commandTimeout: TimeInterval = IMAPClient.defaultCommandTimeout,
+        doneResponseTimeout: TimeInterval = IMAPClient.defaultDoneResponseTimeout
+    ) {
+        self.connection = connection
+        self.commandTimeout = commandTimeout
+        self.doneResponseTimeout = doneResponseTimeout
     }
 
     private func nextTag() -> String {
@@ -46,9 +125,11 @@ final class IMAPClient {
     }
 
     func connect() async throws {
-        try await connection.connect()
-        // Consume the server greeting (`* OK ...`).
-        _ = try await connection.readLine()
+        try await withDeadline(commandTimeout) {
+            try await connection.connect()
+            // Consume the server greeting (`* OK ...`).
+            _ = try await connection.readLine()
+        }
     }
 
     func disconnect() {
@@ -58,22 +139,24 @@ final class IMAPClient {
     // MARK: - Authentication
 
     func authenticate(email: String, accessToken: String) async throws {
-        let authString = "user=\(email)\u{01}auth=Bearer \(accessToken)\u{01}\u{01}"
-        let encoded = Data(authString.utf8).base64EncodedString()
-        let tag = nextTag()
-        try await connection.send("\(tag) AUTHENTICATE XOAUTH2 \(encoded)")
+        try await withDeadline(commandTimeout) {
+            let authString = "user=\(email)\u{01}auth=Bearer \(accessToken)\u{01}\u{01}"
+            let encoded = Data(authString.utf8).base64EncodedString()
+            let tag = nextTag()
+            try await connection.send("\(tag) AUTHENTICATE XOAUTH2 \(encoded)")
 
-        while true {
-            let line = try await connection.readLine()
-            if line.hasPrefix("+ ") {
-                // Server returned a base64 error challenge; send an empty line to
-                // let it surface the tagged NO response.
-                try await connection.send("")
-                continue
-            }
-            if line.hasPrefix("\(tag) OK") { return }
-            if line.hasPrefix("\(tag) NO") || line.hasPrefix("\(tag) BAD") {
-                throw IMAPError.authFailed(line)
+            while true {
+                let line = try await connection.readLine()
+                if line.hasPrefix("+ ") {
+                    // Server returned a base64 error challenge; send an empty line to
+                    // let it surface the tagged NO response.
+                    try await connection.send("")
+                    continue
+                }
+                if line.hasPrefix("\(tag) OK") { return }
+                if line.hasPrefix("\(tag) NO") || line.hasPrefix("\(tag) BAD") {
+                    throw IMAPError.authFailed(line)
+                }
             }
         }
     }
@@ -82,68 +165,105 @@ final class IMAPClient {
 
     @discardableResult
     func selectInbox() async throws -> MailboxState {
-        let tag = nextTag()
-        try await connection.send("\(tag) SELECT INBOX")
-        var state = MailboxState(uidValidity: 0, uidNext: 0, exists: 0)
+        try await withDeadline(commandTimeout) {
+            let tag = nextTag()
+            try await connection.send("\(tag) SELECT INBOX")
+            var state = MailboxState(uidValidity: 0, uidNext: 0, exists: 0)
 
-        while true {
-            let line = try await connection.readLine()
-            if let exists = IMAPParser.parseUntagged(line, suffix: "EXISTS") {
-                state.exists = exists
-            }
-            if let uidValidity = IMAPParser.parseBracket(line, key: "UIDVALIDITY") {
-                state.uidValidity = uidValidity
-            }
-            if let uidNext = IMAPParser.parseBracket(line, key: "UIDNEXT") {
-                state.uidNext = uidNext
-            }
-            if line.hasPrefix("\(tag) OK") { return state }
-            if line.hasPrefix("\(tag) NO") || line.hasPrefix("\(tag) BAD") {
-                throw IMAPError.selectFailed(line)
+            while true {
+                let line = try await connection.readLine()
+                if let exists = IMAPParser.parseUntagged(line, suffix: "EXISTS") {
+                    state.exists = exists
+                }
+                if let uidValidity = IMAPParser.parseBracket(line, key: "UIDVALIDITY") {
+                    state.uidValidity = uidValidity
+                }
+                if let uidNext = IMAPParser.parseBracket(line, key: "UIDNEXT") {
+                    state.uidNext = uidNext
+                }
+                if line.hasPrefix("\(tag) OK") { return state }
+                if line.hasPrefix("\(tag) NO") || line.hasPrefix("\(tag) BAD") {
+                    throw IMAPError.selectFailed(line)
+                }
             }
         }
     }
 
     // MARK: - IDLE
 
-    /// Enters IDLE and returns when new messages arrive or `timeout` elapses
-    /// (re-arm window). The caller loops on this.
+    /// Enters IDLE and returns when mailbox state changes or `timeout` elapses
+    /// (re-arm window). Guards the post-`DONE` wait with `doneResponseTimeout`
+    /// so a half-open socket cannot hang indefinitely.
     func idle(timeout: TimeInterval) async throws -> IdleEvent {
         let tag = nextTag()
-        try await connection.send("\(tag) IDLE")
-        // Expect the `+ idling` continuation.
-        let cont = try await connection.readLine()
-        guard cont.hasPrefix("+") else {
-            throw IMAPError.unexpected(cont)
+        try await withDeadline(commandTimeout) {
+            try await connection.send("\(tag) IDLE")
+            // Expect the `+ idling` continuation.
+            let cont = try await connection.readLine()
+            guard cont.hasPrefix("+") else {
+                throw IMAPError.unexpected(cont)
+            }
         }
 
         let gate = DoneGate()
-        let sendDone: () async -> Void = { [weak self] in
-            guard let self else { return }
-            if await gate.claim() {
-                try? await self.connection.sendRaw("DONE\r\n")
-            }
+        let doneFlag = TimeoutFlag()
+        let doneWatchdog = LockedTask()
+        let connection = connection
+        let doneResponseTimeout = doneResponseTimeout
+
+        let sendDone: @Sendable () async -> Void = {
+            guard await gate.claim() else { return }
+            doneWatchdog.store(Task {
+                let ns = UInt64(max(doneResponseTimeout, 0) * 1_000_000_000)
+                try? await Task.sleep(nanoseconds: ns)
+                guard !Task.isCancelled else { return }
+                doneFlag.markTimedOut()
+                connection.cancel()
+            })
+            try? await connection.sendRaw("DONE\r\n")
         }
 
         let timeoutTask = Task {
-            try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
-            if !Task.isCancelled { await sendDone() }
+            let ns = UInt64(max(timeout, 0) * 1_000_000_000)
+            try? await Task.sleep(nanoseconds: ns)
+            guard !Task.isCancelled else { return }
+            await sendDone()
         }
-        defer { timeoutTask.cancel() }
+        defer {
+            timeoutTask.cancel()
+            doneWatchdog.cancel()
+        }
 
-        var sawNewMessages = false
-        while true {
-            let line = try await connection.readLine()
-            if IMAPParser.parseUntagged(line, suffix: "EXISTS") != nil {
-                sawNewMessages = true
-                await sendDone()
+        var event: IdleEvent?
+        do {
+            while true {
+                let line = try await connection.readLine()
+                if let exists = IMAPParser.parseUntagged(line, suffix: "EXISTS") {
+                    event = .newMessages(exists: exists)
+                    await sendDone()
+                } else if let sequenceNumber = IMAPParser.parseExpunge(line) {
+                    if event == nil {
+                        event = .expunged(sequenceNumber: sequenceNumber)
+                    }
+                    await sendDone()
+                } else if Self.isFlagFetch(line) {
+                    if event == nil {
+                        event = .mailboxChanged
+                    }
+                    await sendDone()
+                }
+                if line.hasPrefix("\(tag) OK") {
+                    return event ?? .timedOut
+                }
+                if line.hasPrefix("\(tag) NO") || line.hasPrefix("\(tag) BAD") {
+                    throw IMAPError.unexpected(line)
+                }
             }
-            if line.hasPrefix("\(tag) OK") {
-                return sawNewMessages ? .newMessages(exists: 0) : .timedOut
+        } catch {
+            if doneFlag.isTimedOut {
+                throw IMAPError.timedOut
             }
-            if line.hasPrefix("\(tag) NO") || line.hasPrefix("\(tag) BAD") {
-                throw IMAPError.unexpected(line)
-            }
+            throw error
         }
     }
 
@@ -151,25 +271,27 @@ final class IMAPClient {
 
     /// Fetches headers for UIDs in `[fromUID, *]` (i.e. UID >= fromUID).
     func fetchHeaders(fromUID: Int) async throws -> [MessageHeader] {
-        let tag = nextTag()
-        let fields = "BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)]"
-        try await connection.send("\(tag) UID FETCH \(fromUID):* (UID X-GM-THRID \(fields))")
+        try await withDeadline(commandTimeout) {
+            let tag = nextTag()
+            let fields = "BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)]"
+            try await connection.send("\(tag) UID FETCH \(fromUID):* (UID X-GM-THRID \(fields))")
 
-        var headers: [MessageHeader] = []
-        while true {
-            let line = try await connection.readLine()
-            if line.hasPrefix("* "), line.uppercased().contains("FETCH") {
-                if let header = try await parseFetch(line) {
-                    headers.append(header)
+            var headers: [MessageHeader] = []
+            while true {
+                let line = try await connection.readLine()
+                if line.hasPrefix("* "), line.uppercased().contains("FETCH") {
+                    if let header = try await parseFetch(line) {
+                        headers.append(header)
+                    }
+                    continue
                 }
-                continue
+                if line.hasPrefix("\(tag) OK") { break }
+                if line.hasPrefix("\(tag) NO") || line.hasPrefix("\(tag) BAD") {
+                    throw IMAPError.unexpected(line)
+                }
             }
-            if line.hasPrefix("\(tag) OK") { break }
-            if line.hasPrefix("\(tag) NO") || line.hasPrefix("\(tag) BAD") {
-                throw IMAPError.unexpected(line)
-            }
+            return headers
         }
-        return headers
     }
 
     private func parseFetch(_ firstLine: String) async throws -> MessageHeader? {
@@ -177,7 +299,37 @@ final class IMAPClient {
             return nil
         }
         let block = try await connection.readBytes(literalSize)
-        _ = try await connection.readLine()
-        return IMAPParser.parseFetch(firstLine: firstLine, headerBlock: block)
+        let trailingLine = try await connection.readLine()
+        return IMAPParser.parseFetch(firstLine: firstLine, trailingLine: trailingLine, headerBlock: block)
+    }
+
+    private static func isFlagFetch(_ line: String) -> Bool {
+        let uppercased = line.uppercased()
+        return line.hasPrefix("* ") && uppercased.contains("FETCH") && uppercased.contains("FLAGS")
+    }
+
+    private func withDeadline<T>(
+        _ timeout: TimeInterval,
+        operation: () async throws -> T
+    ) async throws -> T {
+        let flag = TimeoutFlag()
+        let connection = connection
+        let timer = Task {
+            let ns = UInt64(max(timeout, 0) * 1_000_000_000)
+            try? await Task.sleep(nanoseconds: ns)
+            guard !Task.isCancelled else { return }
+            flag.markTimedOut()
+            connection.cancel()
+        }
+        defer { timer.cancel() }
+
+        do {
+            return try await operation()
+        } catch {
+            if flag.isTimedOut {
+                throw IMAPError.timedOut
+            }
+            throw error
+        }
     }
 }
