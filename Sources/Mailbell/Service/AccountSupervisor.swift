@@ -42,7 +42,7 @@ final class AccountSupervisor {
     private var isAuthenticating = false
 
     private let pathMonitor = NWPathMonitor()
-    private let pathQueue = DispatchQueue(label: "com.samzong.mailbell.path")
+    private let pathQueue = DispatchQueue(label: AppIdentity.dispatchQueueLabel("path"))
     private var lastPathSatisfied = true
     private var wakeObserver: NSObjectProtocol?
 
@@ -96,7 +96,7 @@ final class AccountSupervisor {
         guard let config = configProvider() else { throw SupervisorError.missingOAuthCredentials }
         let result = try await signIn(config: config)
         let account = upsertSignedInAccount(email: result.email, providerID: .gmail)
-        TokenStore(accountID: account.id, providerID: account.providerID).save(tokens: result.tokens)
+        try TokenStore(accountID: account.id, providerID: account.providerID).save(tokens: result.tokens)
         statuses[account.id] = .signedOut
         connectionErrors[account.id] = nil
         start(account)
@@ -117,7 +117,7 @@ final class AccountSupervisor {
             throw SupervisorError.accountMismatch(expected: account.email, actual: result.email)
         }
         accounts = accountStore.upsert(account)
-        TokenStore(accountID: account.id, providerID: account.providerID).save(tokens: result.tokens)
+        try TokenStore(accountID: account.id, providerID: account.providerID).save(tokens: result.tokens)
         statuses[account.id] = .signedOut
         connectionErrors[account.id] = nil
         start(account)
