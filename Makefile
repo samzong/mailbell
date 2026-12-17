@@ -18,11 +18,24 @@ DMG_DIR     := $(BUILD_DIR)/dmg
 DMG_STAGING := $(DMG_DIR)/staging
 DMG_PATH    := $(BUILD_DIR)/$(APP_NAME)-$(VERSION)-$(ARCH).dmg
 
-# Ad-hoc signing by default (identity "-"); no Apple Developer account needed.
-# Override CODE_SIGN_IDENTITY only if you later get a Developer ID certificate.
-CODE_SIGN_IDENTITY    ?= -
+# Signing identity: shell CODE_SIGN_IDENTITY wins, else .env CODE_SIGN_IDENTITY,
+# else ad-hoc ("-"). Using a stable Apple Development or Developer ID identity
+# preserves macOS Keychain ACLs and Notification/LoginItem permissions across rebuilds.
+DOTENV_CODE_SIGN_IDENTITY := $(shell sed -n 's/^[[:space:]]*CODE_SIGN_IDENTITY[[:space:]]*=[[:space:]]*//p' .env 2>/dev/null | head -n 1 | sed -E 's/[[:space:]]*$$//; s/^"(.*)"$$/\1/; s/^'\''(.*)'\''$$/\1/')
+CODE_SIGN_IDENTITY    ?= $(if $(DOTENV_CODE_SIGN_IDENTITY),$(DOTENV_CODE_SIGN_IDENTITY),-)
 CODE_SIGN_REQUIREMENT := =designated => identifier "$(BUNDLE_ID)"
-CODE_SIGN             := $(CODESIGN) --force --sign $(CODE_SIGN_IDENTITY) --requirements '$(CODE_SIGN_REQUIREMENT)'
+
+define sign-app-bundle
+	@if [ "$(CODE_SIGN_IDENTITY)" = "-" ]; then \
+		$(CODESIGN) --force --sign - --requirements '$(CODE_SIGN_REQUIREMENT)' "$(1)"; \
+	else \
+		case "$(CODE_SIGN_IDENTITY)" in \
+			"Developer ID"*) $(CODESIGN) --force --sign "$(CODE_SIGN_IDENTITY)" --timestamp --options runtime "$(1)" ;; \
+			*) $(CODESIGN) --force --sign "$(CODE_SIGN_IDENTITY)" "$(1)" ;; \
+		esac; \
+	fi
+	@$(CODESIGN) --verify --deep --strict "$(1)"
+endef
 
 BOLD  := \033[1m
 CYAN  := \033[36m
@@ -96,7 +109,7 @@ dmg: icons ## Build an ad-hoc signed DMG
 	cp $(INFO_PLIST) $(DMG_STAGING)/$(APP_NAME).app/Contents/Info.plist
 	Scripts/inject_oauth_config.sh $(DMG_STAGING)/$(APP_NAME).app/Contents/Info.plist
 	$(call compile-app-resources,$(DMG_STAGING)/$(APP_NAME).app)
-	$(CODE_SIGN) $(DMG_STAGING)/$(APP_NAME).app
+	$(call sign-app-bundle,$(DMG_STAGING)/$(APP_NAME).app)
 	ln -s /Applications $(DMG_STAGING)/Applications
 	rm -f $(DMG_PATH)
 	hdiutil create -volname "$(APP_NAME)" \
@@ -115,7 +128,7 @@ install: icons ## Install an ad-hoc signed app bundle to /Applications
 	cp $(INFO_PLIST) $(APP_BUNDLE)/Contents/Info.plist
 	Scripts/inject_oauth_config.sh $(APP_BUNDLE)/Contents/Info.plist
 	$(call compile-app-resources,$(APP_BUNDLE))
-	$(CODE_SIGN) $(APP_BUNDLE)
+	$(call sign-app-bundle,$(APP_BUNDLE))
 	-/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f $(APP_BUNDLE) >/dev/null 2>&1
 	@printf "Installed to %s\n" "$(APP_BUNDLE)"
 

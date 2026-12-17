@@ -33,11 +33,11 @@ def read_dotenv():
     return values
 
 dotenv = read_dotenv()
-client_id = os.environ.get("MAILBELL_GOOGLE_CLIENT_ID") or dotenv.get("MAILBELL_GOOGLE_CLIENT_ID")
-client_secret = os.environ.get("MAILBELL_GOOGLE_CLIENT_SECRET") or dotenv.get("MAILBELL_GOOGLE_CLIENT_SECRET")
+client_id = (os.environ.get("MAILBELL_GOOGLE_CLIENT_ID") or dotenv.get("MAILBELL_GOOGLE_CLIENT_ID") or "").strip()
+client_secret = (os.environ.get("MAILBELL_GOOGLE_CLIENT_SECRET") or dotenv.get("MAILBELL_GOOGLE_CLIENT_SECRET") or "").strip()
 
-if not client_id or not client_secret:
-    print("error: set MAILBELL_GOOGLE_CLIENT_ID and MAILBELL_GOOGLE_CLIENT_SECRET", file=sys.stderr)
+if not client_id:
+    print("error: set MAILBELL_GOOGLE_CLIENT_ID in the environment or .env", file=sys.stderr)
     sys.exit(1)
 
 path = Path(sys.argv[1])
@@ -45,7 +45,10 @@ with path.open("rb") as handle:
     plist = plistlib.load(handle)
 
 plist["MailbellGoogleClientID"] = client_id
-plist["MailbellGoogleClientSecret"] = client_secret
+if client_secret:
+    plist["MailbellGoogleClientSecret"] = client_secret
+else:
+    plist.pop("MailbellGoogleClientSecret", None)
 
 with path.open("wb") as handle:
     plistlib.dump(plist, handle, sort_keys=False)
