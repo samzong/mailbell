@@ -1,105 +1,142 @@
 import Foundation
 import Network
 
-/// A one-shot loopback HTTP server used to capture the OAuth redirect for the
-/// installed-app flow (redirect URI `http://127.0.0.1:<port>`).
-final class LoopbackServer {
-    enum LoopbackError: Error, LocalizedError {
-        case failedToStart
-        case missingQuery
-
-        var errorDescription: String? {
-            switch self {
-            case .failedToStart:
-                return "Could not start the local OAuth callback server."
-            case .missingQuery:
-                return "OAuth callback did not include query parameters."
-            }
-        }
+/// A zero-dependency one-shot loopback HTTP server used to capture the OAuth
+/// redirect for the installed-app flow (`http://127.0.0.1:<port>/oauth/callback`).
+///
+/// Validates HTTP method, callback path (so `/favicon.ico` never consumes the
+/// callback), and `state` before rendering the HTML response, and enforces both
+/// timeout and task cancellation.
+actor LoopbackServer {
+    struct Callback: Equatable, Sendable {
+        let code: String
     }
 
-    /// Ports Chrome allows for loopback and that are unlikely to be in use.
-    /// Chrome blocks many well-known ports (ERR_UNSAFE_PORT); ephemeral OS picks
-    /// can land on them. We bind an explicit safe port instead of `.any`.
-    private static let preferredPorts: [UInt16] = [
+    static let callbackPath = "/oauth/callback"
+    static let defaultCallbackTimeout: TimeInterval = 5 * 60
+    private static let bindTimeout: TimeInterval = 5
+
+    private static let fallbackPorts: [UInt16] = [
         49200, 49201, 49202, 49203, 49204,
         8765, 8766, 8767,
         49188, 49189, 49190
     ]
 
-    private var listener: NWListener?
-    private let queue = DispatchQueue(label: "com.samzong.mailbell.loopback")
-    private var continuation: CheckedContinuation<[URLQueryItem], Error>?
-    private var didResume = false
-    private var pendingResult: Result<[URLQueryItem], Error>?
+    private static let chromiumUnsafePorts: Set<UInt16> = [
+        1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061,
+        6000, 6566, 6665, 6666, 6667, 6668, 6669, 6697, 10080
+    ]
 
+    private let queue = DispatchQueue(label: AppIdentity.dispatchQueueLabel("loopback"))
+    private var listener: NWListener?
+    private var callbackContinuation: CheckedContinuation<Callback, Error>?
+    private var timeoutTask: Task<Void, Never>?
+    private var completedResult: Result<Callback, Error>?
+    private var didComplete = false
+    private var callbackRunID = 0
+    private var expectedState = ""
     private(set) var port: UInt16 = 0
 
     var redirectURI: String {
         guard port > 0 else {
             preconditionFailure("redirectURI requested before the listener is ready")
         }
-        return "http://127.0.0.1:\(port)"
+        return "http://127.0.0.1:\(port)\(Self.callbackPath)"
     }
 
-    /// Starts listening on a loopback port. Must complete before building the
-    /// authorization URL so the redirect URI is known.
-    func start() async throws {
+    func start(expectedState: String) async throws {
+        guard listener == nil else { return }
+        let trimmedState = expectedState.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedState.isEmpty else {
+            throw LoopbackError.failedToStart
+        }
+
+        beginNewCallbackRun()
+        self.expectedState = trimmedState
+        let runID = callbackRunID
+
+        if let assigned = try? await bind(port: nil, callbackRunID: runID) {
+            if !Self.chromiumUnsafePorts.contains(assigned) {
+                port = assigned
+                Log.info("OAuth loopback listening on 127.0.0.1:\(assigned)")
+                return
+            }
+            cancelListenerOnly()
+        }
+
         var lastError: Error?
-        for candidate in Self.preferredPorts {
+        for candidate in Self.fallbackPorts {
             do {
-                try await bind(to: candidate)
-                Log.info("OAuth loopback listening on port \(port)")
+                let assigned = try await bind(port: candidate, callbackRunID: runID)
+                port = assigned
+                Log.info("OAuth loopback listening on 127.0.0.1:\(assigned)")
                 return
             } catch {
                 lastError = error
             }
         }
+
+        await stop()
         Log.error("OAuth loopback failed to bind: \(lastError?.localizedDescription ?? "unknown")")
         throw LoopbackError.failedToStart
     }
 
-    private func bind(to candidate: UInt16) async throws {
+    func waitForCallback(timeout: TimeInterval = LoopbackServer.defaultCallbackTimeout) async throws -> Callback {
+        let runID = callbackRunID
+        do {
+            let callback = try await waitForCallbackResult(timeout: timeout, callbackRunID: runID)
+            await stop(callbackRunID: runID)
+            return callback
+        } catch {
+            await stop(callbackRunID: runID)
+            throw error
+        }
+    }
+
+    func stop() async {
+        await stop(callbackRunID: nil)
+    }
+
+    // MARK: - Binding & lifecycle
+
+    private func bind(port candidate: UInt16?, callbackRunID runID: Int) async throws -> UInt16 {
         let params = NWParameters.tcp
-        params.requiredInterfaceType = .loopback
         params.allowLocalEndpointReuse = true
+        let endpointPort: NWEndpoint.Port = candidate.flatMap(NWEndpoint.Port.init(rawValue:)) ?? .any
+        params.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: endpointPort)
 
-        let listener = try NWListener(using: params, on: NWEndpoint.Port(rawValue: candidate)!)
+        let listener = try NWListener(using: params)
         self.listener = listener
-
-        listener.newConnectionHandler = { [weak self] connection in
-            self?.handle(connection)
+        listener.newConnectionHandler = { [weak self, queue] connection in
+            self?.acceptConnection(connection, on: queue, callbackRunID: runID)
         }
 
-        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
-            var resumed = false
-            listener.stateUpdateHandler = { [weak self] state in
-                guard let self else { return }
+        let completion = LoopbackBindCompletion()
+        let timeoutTask = Task {
+            let nanoseconds = UInt64(Self.bindTimeout * 1_000_000_000)
+            try? await Task.sleep(nanoseconds: nanoseconds)
+            guard !Task.isCancelled else { return }
+            listener.cancel()
+            completion.finish(.failure(LoopbackError.failedToStart))
+        }
+        defer { timeoutTask.cancel() }
+
+        return try await withCheckedThrowingContinuation { cont in
+            completion.store(cont)
+            listener.stateUpdateHandler = { state in
                 switch state {
                 case .ready:
-                    guard let assigned = listener.port?.rawValue, assigned > 0 else {
-                        if !resumed {
-                            resumed = true
-                            cont.resume(throwing: LoopbackError.failedToStart)
-                        }
-                        return
+                    if let assigned = listener.port?.rawValue, assigned > 0 {
+                        completion.finish(.success(assigned))
+                    } else {
+                        listener.cancel()
+                        completion.finish(.failure(LoopbackError.failedToStart))
                     }
-                    self.port = assigned
-                    if !resumed {
-                        resumed = true
-                        cont.resume()
-                    }
-                case .failed(let error):
+                case .waiting(let error), .failed(let error):
                     listener.cancel()
-                    if !resumed {
-                        resumed = true
-                        cont.resume(throwing: error)
-                    }
+                    completion.finish(.failure(error))
                 case .cancelled:
-                    if !resumed {
-                        resumed = true
-                        cont.resume(throwing: LoopbackError.failedToStart)
-                    }
+                    completion.finish(.failure(LoopbackError.failedToStart))
                 default:
                     break
                 }
@@ -108,81 +145,182 @@ final class LoopbackServer {
         }
     }
 
-    /// Waits for the browser to hit the redirect URI and returns the query items.
-    func waitForCallback() async throws -> [URLQueryItem] {
-        try await withCheckedThrowingContinuation { cont in
-            queue.async {
-                if let pending = self.pendingResult {
-                    self.pendingResult = nil
-                    cont.resume(with: pending)
-                } else {
-                    self.continuation = cont
-                }
-            }
-        }
-    }
-
-    func stop() {
+    private func cancelListenerOnly() {
         listener?.stateUpdateHandler = nil
+        listener?.newConnectionHandler = nil
         listener?.cancel()
         listener = nil
+        port = 0
     }
 
-    private func handle(_ connection: NWConnection) {
-        connection.start(queue: queue)
-        connection.receive(minimumIncompleteLength: 1, maximumLength: 8192) { [weak self] data, _, _, _ in
-            guard let self else { return }
-            guard let data, let request = String(data: data, encoding: .utf8),
-                  let line = request.split(separator: "\r\n").first else {
-                self.respond(connection, succeeded: false)
-                return
+    private func stop(callbackRunID expectedRunID: Int?) async {
+        if let expectedRunID, expectedRunID != callbackRunID {
+            return
+        }
+
+        callbackRunID += 1
+        timeoutTask?.cancel()
+        timeoutTask = nil
+
+        if !didComplete {
+            didComplete = true
+            let continuation = callbackContinuation
+            callbackContinuation = nil
+            continuation?.resume(throwing: LoopbackError.cancelled)
+        } else {
+            callbackContinuation = nil
+        }
+        completedResult = nil
+        cancelListenerOnly()
+    }
+
+    private func beginNewCallbackRun() {
+        callbackRunID += 1
+        timeoutTask?.cancel()
+        timeoutTask = nil
+        let continuation = callbackContinuation
+        callbackContinuation = nil
+        completedResult = nil
+        didComplete = false
+        continuation?.resume(throwing: LoopbackError.cancelled)
+    }
+
+    private func waitForCallbackResult(timeout: TimeInterval, callbackRunID runID: Int) async throws -> Callback {
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Callback, Error>) in
+                Task {
+                    self.installCallbackContinuation(
+                        continuation,
+                        timeout: timeout,
+                        callbackRunID: runID
+                    )
+                }
             }
-            // Request line looks like: GET /?code=...&state=... HTTP/1.1
-            let parts = line.split(separator: " ")
-            guard parts.count >= 2 else {
-                self.respond(connection, succeeded: false)
-                return
+        } onCancel: {
+            Task {
+                await self.complete(.failure(LoopbackError.cancelled), callbackRunID: runID)
             }
-            let path = String(parts[1])
-            var comps = URLComponents()
-            comps.query = path.contains("?") ? String(path.split(separator: "?", maxSplits: 1)[1]) : ""
-            let items = comps.queryItems ?? []
-            self.respond(connection, succeeded: true)
-            self.resume(.success(items))
         }
     }
 
-    private func respond(_ connection: NWConnection, succeeded: Bool) {
-        let title = succeeded ? "Mailbell connected" : "Mailbell error"
-        let body = succeeded
-            ? "You can close this tab and return to Mailbell."
-            : "Authorization failed. Please try again from Mailbell."
-        let html = """
-        <!doctype html><html><head><meta charset="utf-8"><title>\(title)</title></head>
-        <body style="font-family:-apple-system,sans-serif;text-align:center;padding-top:80px">
-        <h2>\(title)</h2><p>\(body)</p></body></html>
-        """
-        let response = """
-        HTTP/1.1 200 OK\r
-        Content-Type: text/html; charset=utf-8\r
-        Content-Length: \(html.utf8.count)\r
-        Connection: close\r
-        \r
-        \(html)
-        """
-        connection.send(content: Data(response.utf8), completion: .contentProcessed { _ in
-            connection.cancel()
-        })
+    private func installCallbackContinuation(
+        _ continuation: CheckedContinuation<Callback, Error>,
+        timeout: TimeInterval,
+        callbackRunID runID: Int
+    ) {
+        guard runID == callbackRunID else {
+            continuation.resume(throwing: LoopbackError.cancelled)
+            return
+        }
+
+        if let result = completedResult {
+            completedResult = nil
+            continuation.resume(with: result)
+            return
+        }
+
+        callbackContinuation = continuation
+        let clampedTimeout = max(timeout, 0)
+        timeoutTask?.cancel()
+        timeoutTask = Task { [weak self] in
+            let nanoseconds = UInt64(clampedTimeout * 1_000_000_000)
+            try? await Task.sleep(nanoseconds: nanoseconds)
+            guard !Task.isCancelled else { return }
+            await self?.complete(.failure(LoopbackError.timedOut), callbackRunID: runID)
+        }
     }
 
-    private func resume(_ result: Result<[URLQueryItem], Error>) {
-        guard !didResume else { return }
-        didResume = true
-        if let cont = continuation {
-            continuation = nil
-            cont.resume(with: result)
+    @discardableResult
+    private func complete(_ result: Result<Callback, Error>, callbackRunID runID: Int) -> Bool {
+        guard runID == callbackRunID, !didComplete else { return false }
+        didComplete = true
+        timeoutTask?.cancel()
+        timeoutTask = nil
+
+        if let continuation = callbackContinuation {
+            callbackContinuation = nil
+            continuation.resume(with: result)
         } else {
-            pendingResult = result
+            completedResult = result
+        }
+        return true
+    }
+
+    // MARK: - Connection dispatch
+
+    private func handleCallback(
+        queryItems: [URLQueryItem],
+        callbackRunID runID: Int
+    ) -> LoopbackHTTP.PageResponse {
+        let outcome = LoopbackHTTP.evaluate(queryItems: queryItems, expectedState: expectedState)
+        let accepted = complete(outcome.result, callbackRunID: runID)
+        guard accepted else {
+            return LoopbackHTTP.PageResponse(
+                statusLine: "409 Conflict",
+                title: "Mailbell sign-in already handled",
+                body: "This sign-in attempt has already completed. You can close this tab."
+            )
+        }
+        return outcome.response
+    }
+}
+
+extension LoopbackServer {
+    enum LoopbackError: Error, LocalizedError, Equatable {
+        case failedToStart
+        case timedOut
+        case cancelled
+        case missingState
+        case stateMismatch
+        case missingCode
+        case providerError(String)
+
+        var errorDescription: String? {
+            switch self {
+            case .failedToStart:
+                return "Could not start the local OAuth callback server."
+            case .timedOut:
+                return "Google sign-in timed out. Try again from Mailbell."
+            case .cancelled:
+                return "Google sign-in was cancelled."
+            case .missingState, .stateMismatch:
+                return "The sign-in response did not match this request. Try again."
+            case .missingCode:
+                return "No authorization code was returned."
+            case .providerError(let detail):
+                return "Authorization denied: \(detail)"
+            }
+        }
+    }
+
+    private nonisolated func acceptConnection(
+        _ connection: NWConnection,
+        on queue: DispatchQueue,
+        callbackRunID runID: Int
+    ) {
+        connection.start(queue: queue)
+        LoopbackHTTP.readRequestLine(from: connection) { [weak self] readResult in
+            guard let self else {
+                connection.cancel()
+                return
+            }
+            switch readResult {
+            case .failure(let error):
+                LoopbackHTTP.sendResponse(connection, response: error.response)
+            case .success(let requestLine):
+                switch LoopbackHTTP.parseRequestLine(requestLine, expectedPath: Self.callbackPath) {
+                case .failure(let error):
+                    LoopbackHTTP.sendResponse(connection, response: error.response)
+                case .success(let parsed):
+                    Task {
+                        let response = await self.handleCallback(
+                            queryItems: parsed.queryItems,
+                            callbackRunID: runID
+                        )
+                        LoopbackHTTP.sendResponse(connection, response: response)
+                    }
+                }
+            }
         }
     }
 }

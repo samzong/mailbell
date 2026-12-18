@@ -22,15 +22,17 @@ final class MailMonitor {
     /// IDLE re-arm window: below the 29-minute IMAP limit (RFC 2177).
     private let idleTimeout: TimeInterval = 25 * 60
 
-    init(account: MailAccount, config: OAuthConfig) {
+    init(account: MailAccount, config: OAuthConfig, tokenStore: TokenStore? = nil) {
         self.account = account
         self.config = config
-        store = TokenStore(accountID: account.id, providerID: account.providerID)
+        store = tokenStore ?? TokenStore(accountID: account.id, providerID: account.providerID)
         checkpoint = CheckpointStore(accountID: account.id)
         oauth = OAuthClient(config: config)
     }
 
-    var hasSession: Bool { store.hasSession }
+    func hasStoredSession() throws -> Bool {
+        try store.hasStoredSession()
+    }
 
     func updateAccount(_ account: MailAccount) {
         self.account = account
@@ -40,7 +42,14 @@ final class MailMonitor {
     // MARK: - Public actions
 
     func start() {
-        guard account.isEnabled, store.hasSession else { return }
+        guard account.isEnabled else { return }
+        do {
+            guard try store.hasStoredSession() else { return }
+        } catch {
+            Log.error("Keychain read failed: \(error.localizedDescription)")
+            notifyStatus(.error, error: error.localizedDescription)
+            return
+        }
         runTask?.cancel()
         client?.disconnect()
         client = nil
@@ -87,35 +96,67 @@ final class MailMonitor {
                 backoff = 1
                 notifyStatus(.connected)
                 try await idleLoop(client: client)
-            } catch let error as OAuthClient.OAuthError {
-                switch error {
-                case .refreshFailed, .noRefreshToken:
-                    // The refresh token is gone; only the user can fix this.
-                    Log.error("Token revoked: \(error.localizedDescription)")
-                    notifyStatus(.reauthRequired, error: error.localizedDescription)
-                    return
-                case .refreshUnavailable:
-                    if Task.isCancelled { break }
-                    Log.error("Token refresh deferred: \(error.localizedDescription)")
-                    notifyStatus(.reconnecting, error: error.localizedDescription)
-                    client?.disconnect()
-                    client = nil
-                    try? await Task.sleep(nanoseconds: UInt64(backoff * 1_000_000_000))
-                    backoff = min(backoff * 2, 60)
-                default:
-                    notifyStatus(.reauthRequired, error: error.localizedDescription)
+            } catch {
+                let shouldRetry = await handleRunError(error, backoff: &backoff)
+                if !shouldRetry {
                     return
                 }
-            } catch {
-                if Task.isCancelled { break }
-                Log.error("Connection dropped: \(error.localizedDescription)")
-                notifyStatus(.reconnecting, error: error.localizedDescription)
-                client?.disconnect()
-                client = nil
-                try? await Task.sleep(nanoseconds: UInt64(backoff * 1_000_000_000))
-                backoff = min(backoff * 2, 60)
             }
         }
+    }
+
+    private func handleRunError(_ error: Error, backoff: inout TimeInterval) async -> Bool {
+        if let tokenError = error as? TokenStore.TokenStoreError {
+            return handleTokenStoreError(tokenError)
+        }
+        if let keychainError = error as? Keychain.KeychainError {
+            Log.error("Keychain error: \(keychainError.localizedDescription)")
+            notifyStatus(.error, error: keychainError.localizedDescription)
+            return false
+        }
+        if let oauthError = error as? OAuthClient.OAuthError {
+            return await handleOAuthError(oauthError, backoff: &backoff)
+        }
+        if Task.isCancelled { return false }
+        Log.error("Connection dropped: \(error.localizedDescription)")
+        return await backOff(&backoff, error: error.localizedDescription)
+    }
+
+    private func handleTokenStoreError(_ error: TokenStore.TokenStoreError) -> Bool {
+        switch error {
+        case .decodingFailed, .missingRefreshToken:
+            Log.error("Saved session unusable: \(error.localizedDescription)")
+            notifyStatus(.reauthRequired, error: error.localizedDescription)
+        case .encodingFailed:
+            Log.error("Failed to persist session: \(error.localizedDescription)")
+            notifyStatus(.error, error: error.localizedDescription)
+        }
+        return false
+    }
+
+    private func handleOAuthError(_ error: OAuthClient.OAuthError, backoff: inout TimeInterval) async -> Bool {
+        switch error {
+        case .refreshFailed, .noRefreshToken:
+            Log.error("Token revoked: \(error.localizedDescription)")
+            notifyStatus(.reauthRequired, error: error.localizedDescription)
+            return false
+        case .refreshUnavailable:
+            if Task.isCancelled { return false }
+            Log.error("Token refresh deferred: \(error.localizedDescription)")
+            return await backOff(&backoff, error: error.localizedDescription)
+        default:
+            notifyStatus(.reauthRequired, error: error.localizedDescription)
+            return false
+        }
+    }
+
+    private func backOff(_ backoff: inout TimeInterval, error: String) async -> Bool {
+        notifyStatus(.reconnecting, error: error)
+        client?.disconnect()
+        client = nil
+        try? await Task.sleep(nanoseconds: UInt64(backoff * 1_000_000_000))
+        backoff = min(backoff * 2, 60)
+        return true
     }
 
     private func idleLoop(client: IMAPClient) async throws {
@@ -125,7 +166,7 @@ final class MailMonitor {
         while !Task.isCancelled {
             let event = try await client.idle(timeout: idleTimeout)
             switch event {
-            case .timedOut:
+            case .timedOut, .expunged, .mailboxChanged:
                 continue // re-arm IDLE
             case .newMessages:
                 try await fetchAndNotify(client: client)
@@ -147,14 +188,14 @@ final class MailMonitor {
     // MARK: - Tokens
 
     private func validAccessToken() async throws -> String {
-        guard let tokens = store.loadTokens(), let refresh = tokens.refreshToken else {
+        guard let tokens = try store.loadTokens(), let refresh = tokens.refreshToken else {
             throw OAuthClient.OAuthError.noRefreshToken
         }
         if tokens.isAccessTokenValid, !tokens.accessToken.isEmpty {
             return tokens.accessToken
         }
         let refreshed = try await oauth.refresh(refreshToken: refresh)
-        store.save(tokens: refreshed)
+        try store.save(tokens: refreshed)
         return refreshed.accessToken
     }
 

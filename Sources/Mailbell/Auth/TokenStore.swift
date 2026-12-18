@@ -1,90 +1,224 @@
 import Foundation
 
-/// Persists one account's OAuth session.
+struct KeychainClient: Sendable {
+    let set: @Sendable (_ value: String, _ account: String) throws -> Void
+    let get: @Sendable (_ account: String) throws -> String?
+    let delete: @Sendable (_ account: String) -> Void
+
+    static let live = KeychainClient(
+        set: { value, account in try Keychain.set(value, account: account) },
+        get: { account in try Keychain.get(account: account) },
+        delete: { account in Keychain.delete(account: account) }
+    )
+}
+
+/// Persists one account's OAuth session in a single Keychain item (`.session`)
+/// holding both the refresh token and cached access token + expiry.
 ///
-/// - The refresh token lives in the Keychain.
-/// - The (short-lived) access token + expiry are cached in the Keychain too so a
-///   relaunch can reuse a still-valid access token instead of forcing a refresh.
-final class TokenStore {
-    private static let legacyRefreshAccount = "google.refreshToken"
-    private static let legacyAccessAccount = "google.accessToken"
+/// Serializes mutations per account, preserves an existing refresh token if
+/// Google omits it on re-authentication, and migrates legacy two-item entries
+/// only when all reads and the replacement save succeed.
+///
+/// Single-item session storage pattern adapted from martonpaulo/mailbell (MIT).
+final class TokenStore: @unchecked Sendable {
+    enum TokenStoreError: Error, LocalizedError, Equatable {
+        case decodingFailed
+        case encodingFailed
+        case missingRefreshToken
 
-    private let refreshAccount: String
-    private let accessAccount: String
+        var errorDescription: String? {
+            switch self {
+            case .decodingFailed:
+                return "Could not read saved credentials from Keychain. Sign in again."
+            case .encodingFailed:
+                return "Could not save credentials to Keychain. Try again."
+            case .missingRefreshToken:
+                return "Google did not return a refresh token. Sign in again."
+            }
+        }
+    }
 
-    init(accountID: UUID? = nil, providerID: MailProviderID = .gmail) {
+    private static let legacyGlobalRefreshAccount = "google.refreshToken"
+    private static let legacyGlobalAccessAccount = "google.accessToken"
+    private static let accountLocks = AccountLockRegistry()
+
+    private let sessionAccount: String
+    private let legacyRefreshAccount: String
+    private let legacyAccessAccount: String
+    private let keychain: KeychainClient
+
+    init(
+        accountID: UUID? = nil,
+        providerID: MailProviderID = .gmail,
+        keychain: KeychainClient = .live
+    ) {
+        self.keychain = keychain
         if let accountID {
             let namespace = "mailbell.account.\(accountID.uuidString).\(providerID.rawValue)"
-            refreshAccount = "\(namespace).refreshToken"
-            accessAccount = "\(namespace).accessToken"
+            sessionAccount = "\(namespace).session"
+            legacyRefreshAccount = "\(namespace).refreshToken"
+            legacyAccessAccount = "\(namespace).accessToken"
         } else {
-            refreshAccount = Self.legacyRefreshAccount
-            accessAccount = Self.legacyAccessAccount
+            sessionAccount = Self.legacyGlobalRefreshAccount
+            legacyRefreshAccount = Self.legacyGlobalRefreshAccount
+            legacyAccessAccount = Self.legacyGlobalAccessAccount
         }
     }
 
-    var hasSession: Bool {
-        Keychain.get(account: refreshAccount) != nil
+    func hasStoredSession() throws -> Bool {
+        if try keychain.get(sessionAccount) != nil {
+            return true
+        }
+        return try keychain.get(legacyRefreshAccount) != nil
     }
 
-    func save(tokens: GoogleTokens) {
-        if let refresh = tokens.refreshToken {
-            try? Keychain.set(refresh, account: refreshAccount)
-        }
-        if let data = try? JSONEncoder().encode(tokens),
-           let json = String(data: data, encoding: .utf8) {
-            try? Keychain.set(json, account: accessAccount)
+    func save(tokens: GoogleTokens) throws {
+        try Self.accountLocks.withLock(for: sessionAccount) {
+            try saveUnlocked(tokens: tokens)
         }
     }
 
-    func loadTokens() -> GoogleTokens? {
-        guard let json = Keychain.get(account: accessAccount),
-              let data = json.data(using: .utf8),
-              var tokens = try? JSONDecoder().decode(GoogleTokens.self, from: data)
-        else {
-            // Fall back to a bare refresh token if the cached access token is gone.
-            guard let refresh = Keychain.get(account: refreshAccount) else { return nil }
-            return GoogleTokens(accessToken: "", refreshToken: refresh, expiresAt: .distantPast)
+    func loadTokens() throws -> GoogleTokens? {
+        try Self.accountLocks.withLock(for: sessionAccount) {
+            if let json = try keychain.get(sessionAccount) {
+                return try decodeSession(json)
+            }
+            return try migratePerAccountLegacyItemsUnlocked()
         }
-        if tokens.refreshToken == nil {
-            tokens.refreshToken = Keychain.get(account: refreshAccount)
-        }
-        return tokens
-    }
-
-    var refreshToken: String? {
-        Keychain.get(account: refreshAccount)
     }
 
     func clear() {
-        Keychain.delete(account: refreshAccount)
-        Keychain.delete(account: accessAccount)
+        Self.accountLocks.withLock(for: sessionAccount) {
+            keychain.delete(sessionAccount)
+            clearLegacyAccountItems()
+        }
     }
 
-    static func migrateLegacyTokens(to accountID: UUID) {
-        let scoped = TokenStore(accountID: accountID)
-        let scopedAlreadyExists = scoped.hasSession
-        var canClearLegacyRefresh = scopedAlreadyExists
-        var canClearLegacyAccess = scopedAlreadyExists
+    static func migrateLegacyTokens(to accountID: UUID, keychain: KeychainClient = .live) {
+        let scoped = TokenStore(accountID: accountID, keychain: keychain)
+        do {
+            if try scoped.hasStoredSession() {
+                keychain.delete(legacyGlobalRefreshAccount)
+                keychain.delete(legacyGlobalAccessAccount)
+                return
+            }
 
-        if !scopedAlreadyExists, let refresh = Keychain.get(account: legacyRefreshAccount) {
-            do {
-                try Keychain.set(refresh, account: scoped.refreshAccount)
-                canClearLegacyRefresh = true
-            } catch {}
+            let legacyRefresh = try keychain.get(legacyGlobalRefreshAccount)
+            let legacyAccess = try keychain.get(legacyGlobalAccessAccount)
+            guard let merged = mergeLegacy(refresh: legacyRefresh, accessJSON: legacyAccess),
+                  let refresh = merged.refreshToken,
+                  !refresh.isEmpty else {
+                return
+            }
+
+            try scoped.save(tokens: merged)
+            keychain.delete(legacyGlobalRefreshAccount)
+            keychain.delete(legacyGlobalAccessAccount)
+        } catch {
+            Log.error("Failed to migrate legacy global tokens: \(error.localizedDescription)")
         }
-        if !scopedAlreadyExists, let access = Keychain.get(account: legacyAccessAccount) {
-            do {
-                try Keychain.set(access, account: scoped.accessAccount)
-                canClearLegacyAccess = true
-            } catch {}
+    }
+
+    // MARK: - Helpers
+
+    private func saveUnlocked(tokens: GoogleTokens) throws {
+        var resolved = tokens
+        if resolved.refreshToken?.isEmpty ?? true {
+            if let existingRefresh = try existingRefreshTokenUnlocked(), !existingRefresh.isEmpty {
+                resolved.refreshToken = existingRefresh
+            } else {
+                throw TokenStoreError.missingRefreshToken
+            }
         }
 
-        if canClearLegacyRefresh {
-            Keychain.delete(account: legacyRefreshAccount)
+        let data = try JSONEncoder().encode(resolved)
+        guard let json = String(data: data, encoding: .utf8) else {
+            throw TokenStoreError.encodingFailed
         }
-        if canClearLegacyAccess {
-            Keychain.delete(account: legacyAccessAccount)
+        try keychain.set(json, sessionAccount)
+        clearLegacyAccountItems()
+    }
+
+    private func existingRefreshTokenUnlocked() throws -> String? {
+        if let existingJSON = try keychain.get(sessionAccount),
+           let existing = try? decodeSession(existingJSON),
+           let refresh = existing.refreshToken,
+           !refresh.isEmpty {
+            return refresh
         }
+        if legacyRefreshAccount != sessionAccount,
+           let legacyRefresh = try keychain.get(legacyRefreshAccount),
+           !legacyRefresh.isEmpty {
+            return legacyRefresh
+        }
+        return nil
+    }
+
+    private func decodeSession(_ json: String) throws -> GoogleTokens {
+        guard let data = json.data(using: .utf8) else {
+            throw TokenStoreError.decodingFailed
+        }
+        do {
+            return try JSONDecoder().decode(GoogleTokens.self, from: data)
+        } catch {
+            throw TokenStoreError.decodingFailed
+        }
+    }
+
+    private func migratePerAccountLegacyItemsUnlocked() throws -> GoogleTokens? {
+        guard legacyRefreshAccount != sessionAccount else { return nil }
+        let legacyRefresh = try keychain.get(legacyRefreshAccount)
+        let legacyAccess = try keychain.get(legacyAccessAccount)
+        guard let merged = Self.mergeLegacy(refresh: legacyRefresh, accessJSON: legacyAccess) else {
+            return nil
+        }
+
+        if let refresh = merged.refreshToken, !refresh.isEmpty {
+            do {
+                try saveUnlocked(tokens: merged)
+            } catch {
+                Log.error("Failed to upgrade per-account Keychain session: \(error.localizedDescription)")
+            }
+        }
+        return merged
+    }
+
+    private static func mergeLegacy(refresh: String?, accessJSON: String?) -> GoogleTokens? {
+        if let accessJSON,
+           let data = accessJSON.data(using: .utf8),
+           var tokens = try? JSONDecoder().decode(GoogleTokens.self, from: data) {
+            if tokens.refreshToken?.isEmpty ?? true {
+                tokens.refreshToken = refresh
+            }
+            return tokens
+        }
+        guard let refresh, !refresh.isEmpty else { return nil }
+        return GoogleTokens(accessToken: "", refreshToken: refresh, expiresAt: .distantPast)
+    }
+
+    private func clearLegacyAccountItems() {
+        if legacyRefreshAccount != sessionAccount {
+            keychain.delete(legacyRefreshAccount)
+        }
+        if legacyAccessAccount != sessionAccount {
+            keychain.delete(legacyAccessAccount)
+        }
+    }
+}
+
+private final class AccountLockRegistry: @unchecked Sendable {
+    private let registryLock = NSLock()
+    private var locks: [String: NSLock] = [:]
+
+    func withLock<T>(for key: String, body: () throws -> T) rethrows -> T {
+        let accountLock: NSLock = registryLock.withLock {
+            if let existing = locks[key] {
+                return existing
+            }
+            let created = NSLock()
+            locks[key] = created
+            return created
+        }
+        return try accountLock.withLock(body)
     }
 }

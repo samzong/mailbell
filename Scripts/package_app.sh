@@ -6,7 +6,6 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 CONFIG="release"
-BUNDLE_ID="com.samzong.mailbell"
 APP_NAME="Mailbell"
 BUILD_DIR="build"
 APP_DIR="${BUILD_DIR}/${APP_NAME}.app"
@@ -41,9 +40,8 @@ xcrun actool --compile "${APP_DIR}/Contents/Resources" \
   --output-partial-info-plist /dev/null \
   "${ASSETS}" >/dev/null
 
-echo "Ad-hoc signing…"
-codesign --force --deep --sign - "${APP_DIR}" || \
-  echo "warning: ad-hoc signing failed; notifications may not work until signed."
+echo "Signing ${APP_DIR}…"
+Scripts/codesign_app.sh "${APP_DIR}"
 
 echo "Done: ${APP_DIR}"
 echo "Run with: open ${APP_DIR}"

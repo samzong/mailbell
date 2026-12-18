@@ -42,7 +42,7 @@ final class AccountSupervisor {
     private var isAuthenticating = false
 
     private let pathMonitor = NWPathMonitor()
-    private let pathQueue = DispatchQueue(label: "com.samzong.mailbell.path")
+    private let pathQueue = DispatchQueue(label: AppIdentity.dispatchQueueLabel("path"))
     private var lastPathSatisfied = true
     private var wakeObserver: NSObjectProtocol?
 
@@ -96,7 +96,7 @@ final class AccountSupervisor {
         guard let config = configProvider() else { throw SupervisorError.missingOAuthCredentials }
         let result = try await signIn(config: config)
         let account = upsertSignedInAccount(email: result.email, providerID: .gmail)
-        TokenStore(accountID: account.id, providerID: account.providerID).save(tokens: result.tokens)
+        try TokenStore(accountID: account.id, providerID: account.providerID).save(tokens: result.tokens)
         statuses[account.id] = .signedOut
         connectionErrors[account.id] = nil
         start(account)
@@ -117,7 +117,7 @@ final class AccountSupervisor {
             throw SupervisorError.accountMismatch(expected: account.email, actual: result.email)
         }
         accounts = accountStore.upsert(account)
-        TokenStore(accountID: account.id, providerID: account.providerID).save(tokens: result.tokens)
+        try TokenStore(accountID: account.id, providerID: account.providerID).save(tokens: result.tokens)
         statuses[account.id] = .signedOut
         connectionErrors[account.id] = nil
         start(account)
@@ -147,7 +147,11 @@ final class AccountSupervisor {
             publish()
             return
         }
-        if monitor.hasSession {
+        guard let hasSession = hasStoredSession(monitor, accountID: accountID) else {
+            publish()
+            return
+        }
+        if hasSession {
             monitor.forceReconnect()
             monitor.start()
         } else {
@@ -213,7 +217,8 @@ final class AccountSupervisor {
 
     private func start(_ account: MailAccount) {
         guard let monitor = ensureMonitor(for: account) else { return }
-        if monitor.hasSession {
+        guard let hasSession = hasStoredSession(monitor, accountID: account.id) else { return }
+        if hasSession {
             monitor.start()
         } else {
             statuses[account.id] = .signedOut
@@ -223,9 +228,23 @@ final class AccountSupervisor {
     private func reconnectIfSessionExists(accountID: UUID) {
         guard let account = accounts.first(where: { $0.id == accountID && $0.isEnabled }) else { return }
         guard let monitor = ensureMonitor(for: account) else { return }
-        guard monitor.hasSession else { return }
+        guard let hasSession = hasStoredSession(monitor, accountID: accountID) else {
+            publish()
+            return
+        }
+        guard hasSession else { return }
         monitor.forceReconnect()
         monitor.start()
+    }
+
+    private func hasStoredSession(_ monitor: MailMonitor, accountID: UUID) -> Bool? {
+        do {
+            return try monitor.hasStoredSession()
+        } catch {
+            statuses[accountID] = .error
+            connectionErrors[accountID] = error.localizedDescription
+            return nil
+        }
     }
 
     private func ensureMonitor(for account: MailAccount) -> MailMonitor? {

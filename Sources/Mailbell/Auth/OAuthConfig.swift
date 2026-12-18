@@ -1,8 +1,8 @@
 import Foundation
 
-struct OAuthConfig {
+struct OAuthConfig: Equatable, Sendable {
     let clientID: String
-    let clientSecret: String
+    let clientSecret: String?
 
     let scopes = ["https://mail.google.com/", "openid", "email"]
 
@@ -18,25 +18,33 @@ struct OAuthConfig {
     private static let bundleClientSecretKey = "MailbellGoogleClientSecret"
 
     static func load() -> OAuthConfig? {
-        fromBundle() ?? fromEnvironment(ProcessInfo.processInfo.environment) ?? fromDotEnv()
+        load(
+            bundleClientID: Bundle.main.object(forInfoDictionaryKey: bundleClientIDKey) as? String,
+            bundleClientSecret: Bundle.main.object(forInfoDictionaryKey: bundleClientSecretKey) as? String,
+            environment: ProcessInfo.processInfo.environment,
+            dotEnv: readDotEnv()
+        )
     }
 
-    private static func fromBundle() -> OAuthConfig? {
-        guard let clientID = Bundle.main.object(forInfoDictionaryKey: bundleClientIDKey) as? String,
-              let clientSecret = Bundle.main.object(forInfoDictionaryKey: bundleClientSecretKey) as? String else {
-            return nil
+    static func load(
+        bundleClientID: String? = nil,
+        bundleClientSecret: String? = nil,
+        environment: [String: String],
+        dotEnv: [String: String] = [:]
+    ) -> OAuthConfig? {
+        if let config = make(clientID: bundleClientID, clientSecret: bundleClientSecret) {
+            return config
         }
-        return make(clientID: clientID, clientSecret: clientSecret)
+        if let config = make(clientID: environment[clientIDKey], clientSecret: environment[clientSecretKey]) {
+            return config
+        }
+        return make(clientID: dotEnv[clientIDKey], clientSecret: dotEnv[clientSecretKey])
     }
 
-    private static func fromEnvironment(_ environment: [String: String]) -> OAuthConfig? {
-        make(clientID: environment[clientIDKey], clientSecret: environment[clientSecretKey])
-    }
-
-    private static func fromDotEnv() -> OAuthConfig? {
+    private static func readDotEnv() -> [String: String] {
         let url = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent(".env")
-        guard let content = try? String(contentsOf: url, encoding: .utf8) else { return nil }
-        let values = content
+        guard let content = try? String(contentsOf: url, encoding: .utf8) else { return [:] }
+        return content
             .split(whereSeparator: \.isNewline)
             .reduce(into: [String: String]()) { result, line in
                 let trimmed = line.trimmingCharacters(in: .whitespaces)
@@ -47,17 +55,15 @@ struct OAuthConfig {
                 let rawValue = String(trimmed[trimmed.index(after: separator)...]).trimmingCharacters(in: .whitespaces)
                 result[key] = rawValue.strippingMatchingQuotes()
             }
-        return fromEnvironment(values)
     }
 
     private static func make(clientID: String?, clientSecret: String?) -> OAuthConfig? {
         guard let clientID = clientID?.trimmingCharacters(in: .whitespacesAndNewlines),
-              let clientSecret = clientSecret?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !clientID.isEmpty,
-              !clientSecret.isEmpty else {
+              !clientID.isEmpty else {
             return nil
         }
-        return OAuthConfig(clientID: clientID, clientSecret: clientSecret)
+        let trimmedSecret = clientSecret?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return OAuthConfig(clientID: clientID, clientSecret: trimmedSecret.isEmpty ? nil : trimmedSecret)
     }
 }
 

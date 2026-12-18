@@ -18,11 +18,12 @@ DMG_DIR     := $(BUILD_DIR)/dmg
 DMG_STAGING := $(DMG_DIR)/staging
 DMG_PATH    := $(BUILD_DIR)/$(APP_NAME)-$(VERSION)-$(ARCH).dmg
 
-# Ad-hoc signing by default (identity "-"); no Apple Developer account needed.
-# Override CODE_SIGN_IDENTITY only if you later get a Developer ID certificate.
-CODE_SIGN_IDENTITY    ?= -
-CODE_SIGN_REQUIREMENT := =designated => identifier "$(BUNDLE_ID)"
-CODE_SIGN             := $(CODESIGN) --force --sign $(CODE_SIGN_IDENTITY) --requirements '$(CODE_SIGN_REQUIREMENT)'
+# Signing identity: shell CODE_SIGN_IDENTITY wins, else .env CODE_SIGN_IDENTITY,
+# else ad-hoc ("-"). Handled safely inside Scripts/codesign_app.sh without shell
+# interpolation of .env contents.
+CODE_SIGN_IDENTITY ?=
+export CODE_SIGN_IDENTITY
+export CODESIGN
 
 BOLD  := \033[1m
 CYAN  := \033[36m
@@ -96,7 +97,7 @@ dmg: icons ## Build an ad-hoc signed DMG
 	cp $(INFO_PLIST) $(DMG_STAGING)/$(APP_NAME).app/Contents/Info.plist
 	Scripts/inject_oauth_config.sh $(DMG_STAGING)/$(APP_NAME).app/Contents/Info.plist
 	$(call compile-app-resources,$(DMG_STAGING)/$(APP_NAME).app)
-	$(CODE_SIGN) $(DMG_STAGING)/$(APP_NAME).app
+	Scripts/codesign_app.sh $(DMG_STAGING)/$(APP_NAME).app
 	ln -s /Applications $(DMG_STAGING)/Applications
 	rm -f $(DMG_PATH)
 	hdiutil create -volname "$(APP_NAME)" \
@@ -115,7 +116,7 @@ install: icons ## Install an ad-hoc signed app bundle to /Applications
 	cp $(INFO_PLIST) $(APP_BUNDLE)/Contents/Info.plist
 	Scripts/inject_oauth_config.sh $(APP_BUNDLE)/Contents/Info.plist
 	$(call compile-app-resources,$(APP_BUNDLE))
-	$(CODE_SIGN) $(APP_BUNDLE)
+	Scripts/codesign_app.sh $(APP_BUNDLE)
 	-/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f $(APP_BUNDLE) >/dev/null 2>&1
 	@printf "Installed to %s\n" "$(APP_BUNDLE)"
 
