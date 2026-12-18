@@ -201,7 +201,9 @@ final class OAuthClient {
         configuration.timeoutIntervalForResource = resourceTimeout
         return URLSession(configuration: configuration)
     }
+}
 
+extension OAuthClient {
     private static func mappedError(from error: Error) -> Error {
         guard let loopbackError = error as? LoopbackServer.LoopbackError else {
             return error
@@ -252,15 +254,16 @@ final class OAuthClient {
         struct TokenError: Decodable {
             let error: String?
         }
+        let allowed = CharacterSet(
+            charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-"
+        )
         if let data = body.data(using: .utf8),
            let parsed = try? JSONDecoder().decode(TokenError.self, from: data),
            let rawCode = parsed.error?.trimmingCharacters(in: .whitespacesAndNewlines),
            !rawCode.isEmpty,
-           rawCode.count <= 80 {
-            let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-")
-            if rawCode.unicodeScalars.allSatisfy({ allowed.contains($0) }) {
-                return "OAuth token endpoint returned \(rawCode) (HTTP \(statusCode))."
-            }
+           rawCode.count <= 80,
+           rawCode.unicodeScalars.allSatisfy({ allowed.contains($0) }) {
+            return "OAuth token endpoint returned \(rawCode) (HTTP \(statusCode))."
         }
         return "OAuth token endpoint returned HTTP \(statusCode)."
     }

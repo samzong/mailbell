@@ -12,46 +12,16 @@ actor LoopbackServer {
         let code: String
     }
 
-    enum LoopbackError: Error, LocalizedError, Equatable {
-        case failedToStart
-        case timedOut
-        case cancelled
-        case missingState
-        case stateMismatch
-        case missingCode
-        case providerError(String)
-
-        var errorDescription: String? {
-            switch self {
-            case .failedToStart:
-                return "Could not start the local OAuth callback server."
-            case .timedOut:
-                return "Google sign-in timed out. Try again from Mailbell."
-            case .cancelled:
-                return "Google sign-in was cancelled."
-            case .missingState, .stateMismatch:
-                return "The sign-in response did not match this request. Try again."
-            case .missingCode:
-                return "No authorization code was returned."
-            case .providerError(let detail):
-                return "Authorization denied: \(detail)"
-            }
-        }
-    }
-
     static let callbackPath = "/oauth/callback"
     static let defaultCallbackTimeout: TimeInterval = 5 * 60
+    private static let bindTimeout: TimeInterval = 5
 
-    /// Fallback safe ports in case OS ephemeral binding fails or lands on a
-    /// browser-restricted port.
     private static let fallbackPorts: [UInt16] = [
         49200, 49201, 49202, 49203, 49204,
         8765, 8766, 8767,
         49188, 49189, 49190
     ]
 
-    /// Ports blocked by Chromium (ERR_UNSAFE_PORT) above 1023 that could
-    /// theoretically appear if the OS ephemeral range is non-standard.
     private static let chromiumUnsafePorts: Set<UInt16> = [
         1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061,
         6000, 6566, 6665, 6666, 6667, 6668, 6669, 6697, 10080
@@ -74,8 +44,6 @@ actor LoopbackServer {
         return "http://127.0.0.1:\(port)\(Self.callbackPath)"
     }
 
-    /// Starts listening on IPv4 loopback (`127.0.0.1`) using an OS-assigned
-    /// ephemeral port (falling back to known safe ports if needed).
     func start(expectedState: String) async throws {
         guard listener == nil else { return }
         let trimmedState = expectedState.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -87,7 +55,6 @@ actor LoopbackServer {
         self.expectedState = trimmedState
         let runID = callbackRunID
 
-        // Try OS-assigned ephemeral port first (49152-65535 on macOS).
         if let assigned = try? await bind(port: nil, callbackRunID: runID) {
             if !Self.chromiumUnsafePorts.contains(assigned) {
                 port = assigned
@@ -114,7 +81,6 @@ actor LoopbackServer {
         throw LoopbackError.failedToStart
     }
 
-    /// Waits for the browser to hit `/oauth/callback` and returns the code once.
     func waitForCallback(timeout: TimeInterval = LoopbackServer.defaultCallbackTimeout) async throws -> Callback {
         let runID = callbackRunID
         do {
@@ -141,31 +107,22 @@ actor LoopbackServer {
 
         let listener = try NWListener(using: params)
         self.listener = listener
-
         listener.newConnectionHandler = { [weak self, queue] connection in
             self?.acceptConnection(connection, on: queue, callbackRunID: runID)
         }
 
-        final class BindCompletion: @unchecked Sendable {
-            private let lock = NSLock()
-            private var continuation: CheckedContinuation<UInt16, Error>?
-
-            init(_ continuation: CheckedContinuation<UInt16, Error>) {
-                self.continuation = continuation
-            }
-
-            func finish(_ result: Result<UInt16, Error>) {
-                lock.lock()
-                let cont = continuation
-                continuation = nil
-                lock.unlock()
-                cont?.resume(with: result)
-            }
+        let completion = LoopbackBindCompletion()
+        let timeoutTask = Task {
+            let nanoseconds = UInt64(Self.bindTimeout * 1_000_000_000)
+            try? await Task.sleep(nanoseconds: nanoseconds)
+            guard !Task.isCancelled else { return }
+            listener.cancel()
+            completion.finish(.failure(LoopbackError.failedToStart))
         }
+        defer { timeoutTask.cancel() }
 
-        let assignedPort: UInt16 = try await withCheckedThrowingContinuation { cont in
-            let completion = BindCompletion(cont)
-
+        return try await withCheckedThrowingContinuation { cont in
+            completion.store(cont)
             listener.stateUpdateHandler = { state in
                 switch state {
                 case .ready:
@@ -175,7 +132,7 @@ actor LoopbackServer {
                         listener.cancel()
                         completion.finish(.failure(LoopbackError.failedToStart))
                     }
-                case .failed(let error):
+                case .waiting(let error), .failed(let error):
                     listener.cancel()
                     completion.finish(.failure(error))
                 case .cancelled:
@@ -186,7 +143,6 @@ actor LoopbackServer {
             }
             listener.start(queue: queue)
         }
-        return assignedPort
     }
 
     private func cancelListenerOnly() {
@@ -290,95 +246,16 @@ actor LoopbackServer {
         return true
     }
 
-    // MARK: - HTTP handling
+    // MARK: - Connection dispatch
 
-    private nonisolated func acceptConnection(
-        _ connection: NWConnection,
-        on queue: DispatchQueue,
+    private func handleCallback(
+        queryItems: [URLQueryItem],
         callbackRunID runID: Int
-    ) {
-        connection.start(queue: queue)
-        connection.receive(minimumIncompleteLength: 1, maximumLength: 8192) { [weak self] data, _, _, _ in
-            guard let self else {
-                connection.cancel()
-                return
-            }
-            guard let data,
-                  let request = String(data: data, encoding: .utf8),
-                  let requestLine = request.split(separator: "\r\n", maxSplits: 1).first else {
-                Self.sendResponse(
-                    connection,
-                    statusLine: "400 Bad Request",
-                    title: "Mailbell error",
-                    body: "Malformed sign-in request. Please try again from Mailbell."
-                )
-                return
-            }
-
-            let parts = requestLine.split(separator: " ")
-            guard parts.count >= 2 else {
-                Self.sendResponse(
-                    connection,
-                    statusLine: "400 Bad Request",
-                    title: "Mailbell error",
-                    body: "Malformed sign-in request. Please try again from Mailbell."
-                )
-                return
-            }
-
-            let method = String(parts[0]).uppercased()
-            let target = String(parts[1])
-            let targetParts = target.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false)
-            let path = String(targetParts[0])
-            let queryString = targetParts.count > 1 ? String(targetParts[1]) : ""
-
-            guard path == Self.callbackPath else {
-                Self.sendResponse(
-                    connection,
-                    statusLine: "404 Not Found",
-                    title: "Not Found",
-                    body: "Unexpected callback path."
-                )
-                return
-            }
-
-            guard method == "GET" else {
-                Self.sendResponse(
-                    connection,
-                    statusLine: "405 Method Not Allowed",
-                    title: "Method Not Allowed",
-                    body: "Only GET callbacks are supported."
-                )
-                return
-            }
-
-            var comps = URLComponents()
-            comps.percentEncodedQuery = queryString
-            let items = comps.queryItems ?? []
-
-            Task {
-                let response = await self.handleCallback(queryItems: items, callbackRunID: runID)
-                Self.sendResponse(
-                    connection,
-                    statusLine: response.statusLine,
-                    title: response.title,
-                    body: response.body
-                )
-            }
-        }
-    }
-
-    private struct HTTPPageResponse {
-        let statusLine: String
-        let title: String
-        let body: String
-    }
-
-    private func handleCallback(queryItems: [URLQueryItem], callbackRunID runID: Int) -> HTTPPageResponse {
-        let outcome = evaluate(queryItems: queryItems)
+    ) -> LoopbackHTTP.PageResponse {
+        let outcome = LoopbackHTTP.evaluate(queryItems: queryItems, expectedState: expectedState)
         let accepted = complete(outcome.result, callbackRunID: runID)
         guard accepted else {
-            return HTTPPageResponse(
+            return LoopbackHTTP.PageResponse(
                 statusLine: "409 Conflict",
                 title: "Mailbell sign-in already handled",
                 body: "This sign-in attempt has already completed. You can close this tab."
@@ -386,89 +263,64 @@ actor LoopbackServer {
         }
         return outcome.response
     }
+}
 
-    private func evaluate(queryItems: [URLQueryItem]) -> (result: Result<Callback, Error>, response: HTTPPageResponse) {
-        let state = queryItems.first(where: { $0.name == "state" })?.value ?? ""
-        guard !state.isEmpty else {
-            return (
-                .failure(LoopbackError.missingState),
-                HTTPPageResponse(
-                    statusLine: "400 Bad Request",
-                    title: "Mailbell sign-in failed",
-                    body: "Missing state parameter. Please try again from Mailbell."
-                )
-            )
+extension LoopbackServer {
+    enum LoopbackError: Error, LocalizedError, Equatable {
+        case failedToStart
+        case timedOut
+        case cancelled
+        case missingState
+        case stateMismatch
+        case missingCode
+        case providerError(String)
+
+        var errorDescription: String? {
+            switch self {
+            case .failedToStart:
+                return "Could not start the local OAuth callback server."
+            case .timedOut:
+                return "Google sign-in timed out. Try again from Mailbell."
+            case .cancelled:
+                return "Google sign-in was cancelled."
+            case .missingState, .stateMismatch:
+                return "The sign-in response did not match this request. Try again."
+            case .missingCode:
+                return "No authorization code was returned."
+            case .providerError(let detail):
+                return "Authorization denied: \(detail)"
+            }
         }
-        guard state == expectedState else {
-            return (
-                .failure(LoopbackError.stateMismatch),
-                HTTPPageResponse(
-                    statusLine: "400 Bad Request",
-                    title: "Mailbell sign-in failed",
-                    body: "The sign-in response did not match this request. Please try again from Mailbell."
-                )
-            )
-        }
-        if let rawError = queryItems.first(where: { $0.name == "error" })?.value, !rawError.isEmpty {
-            let safeError = Self.sanitizedProviderError(rawError)
-            return (
-                .failure(LoopbackError.providerError(safeError)),
-                HTTPPageResponse(
-                    statusLine: "400 Bad Request",
-                    title: "Mailbell sign-in cancelled",
-                    body: "Access was not granted. You can close this tab and try again from Mailbell."
-                )
-            )
-        }
-        guard let code = queryItems.first(where: { $0.name == "code" })?.value, !code.isEmpty else {
-            return (
-                .failure(LoopbackError.missingCode),
-                HTTPPageResponse(
-                    statusLine: "400 Bad Request",
-                    title: "Mailbell sign-in failed",
-                    body: "No authorization code was returned. Please try again from Mailbell."
-                )
-            )
-        }
-        return (
-            .success(Callback(code: code)),
-            HTTPPageResponse(
-                statusLine: "200 OK",
-                title: "Mailbell connected",
-                body: "You can close this tab and return to Mailbell."
-            )
-        )
     }
 
-    private static func sanitizedProviderError(_ rawError: String) -> String {
-        let trimmed = rawError.trimmingCharacters(in: .whitespacesAndNewlines)
-        let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-")
-        guard !trimmed.isEmpty,
-              trimmed.count <= 80,
-              trimmed.unicodeScalars.allSatisfy({ allowed.contains($0) }) else {
-            return "provider_error"
-        }
-        return trimmed
-    }
-
-    private nonisolated static func sendResponse(
+    private nonisolated func acceptConnection(
         _ connection: NWConnection,
-        statusLine: String,
-        title: String,
-        body: String
+        on queue: DispatchQueue,
+        callbackRunID runID: Int
     ) {
-        let html = """
-        <!doctype html><html><head><meta charset="utf-8"><title>\(title)</title></head>
-        <body style="font-family:-apple-system,sans-serif;text-align:center;padding-top:80px">
-        <h2>\(title)</h2><p>\(body)</p></body></html>
-        """
-        let response = "HTTP/1.1 \(statusLine)\r\n"
-            + "Content-Type: text/html; charset=utf-8\r\n"
-            + "Content-Length: \(html.utf8.count)\r\n"
-            + "Connection: close\r\n\r\n"
-            + html
-        connection.send(content: Data(response.utf8), completion: .contentProcessed { _ in
-            connection.cancel()
-        })
+        connection.start(queue: queue)
+        LoopbackHTTP.readRequestLine(from: connection) { [weak self] readResult in
+            guard let self else {
+                connection.cancel()
+                return
+            }
+            switch readResult {
+            case .failure(let error):
+                LoopbackHTTP.sendResponse(connection, response: error.response)
+            case .success(let requestLine):
+                switch LoopbackHTTP.parseRequestLine(requestLine, expectedPath: Self.callbackPath) {
+                case .failure(let error):
+                    LoopbackHTTP.sendResponse(connection, response: error.response)
+                case .success(let parsed):
+                    Task {
+                        let response = await self.handleCallback(
+                            queryItems: parsed.queryItems,
+                            callbackRunID: runID
+                        )
+                        LoopbackHTTP.sendResponse(connection, response: response)
+                    }
+                }
+            }
+        }
     }
 }

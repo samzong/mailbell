@@ -50,6 +50,17 @@ enum Keychain {
         addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
 
         let status = SecItemAdd(addQuery as CFDictionary, nil)
+        if status == errSecDuplicateItem {
+            // Another writer added the item concurrently; update it in place.
+            let retryStatus = SecItemUpdate(
+                query as CFDictionary,
+                [kSecValueData as String: data] as CFDictionary
+            )
+            guard retryStatus == errSecSuccess else {
+                throw KeychainError.unexpectedStatus(retryStatus)
+            }
+            return
+        }
         guard status == errSecSuccess else {
             throw KeychainError.unexpectedStatus(status)
         }

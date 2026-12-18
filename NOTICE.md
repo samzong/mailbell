@@ -14,5 +14,5 @@ Adapted patterns include:
 - IMAP UID sequence compression/batching (`IMAPUIDSequence`) and trailing-line
   `FETCH` attribute parsing
 - `Keychain` in-place `SecItemUpdate`, `LAContext.interactionNotAllowed`, and
-  single-item `.session` `TokenStore` with rollback
+  single-item `.session` `TokenStore`
 - Bundle-derived identity helpers (`AppIdentity`)

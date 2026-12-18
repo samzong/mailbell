@@ -147,7 +147,11 @@ final class AccountSupervisor {
             publish()
             return
         }
-        if monitor.hasSession {
+        guard let hasSession = hasStoredSession(monitor, accountID: accountID) else {
+            publish()
+            return
+        }
+        if hasSession {
             monitor.forceReconnect()
             monitor.start()
         } else {
@@ -213,7 +217,8 @@ final class AccountSupervisor {
 
     private func start(_ account: MailAccount) {
         guard let monitor = ensureMonitor(for: account) else { return }
-        if monitor.hasSession {
+        guard let hasSession = hasStoredSession(monitor, accountID: account.id) else { return }
+        if hasSession {
             monitor.start()
         } else {
             statuses[account.id] = .signedOut
@@ -223,9 +228,23 @@ final class AccountSupervisor {
     private func reconnectIfSessionExists(accountID: UUID) {
         guard let account = accounts.first(where: { $0.id == accountID && $0.isEnabled }) else { return }
         guard let monitor = ensureMonitor(for: account) else { return }
-        guard monitor.hasSession else { return }
+        guard let hasSession = hasStoredSession(monitor, accountID: accountID) else {
+            publish()
+            return
+        }
+        guard hasSession else { return }
         monitor.forceReconnect()
         monitor.start()
+    }
+
+    private func hasStoredSession(_ monitor: MailMonitor, accountID: UUID) -> Bool? {
+        do {
+            return try monitor.hasStoredSession()
+        } catch {
+            statuses[accountID] = .error
+            connectionErrors[accountID] = error.localizedDescription
+            return nil
+        }
     }
 
     private func ensureMonitor(for account: MailAccount) -> MailMonitor? {

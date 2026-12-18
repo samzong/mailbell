@@ -35,61 +35,6 @@ final class IMAPClient {
         case timedOut
     }
 
-    /// Ensures `DONE` is sent at most once per IDLE, even though both the timeout
-    /// task and the read loop may race to end the IDLE.
-    private actor DoneGate {
-        private var claimed = false
-        func claim() -> Bool {
-            if claimed { return false }
-            claimed = true
-            return true
-        }
-    }
-
-    private final class TimeoutFlag: @unchecked Sendable {
-        private let lock = NSLock()
-        private var didTimeOut = false
-
-        func markTimedOut() {
-            lock.lock()
-            didTimeOut = true
-            lock.unlock()
-        }
-
-        var isTimedOut: Bool {
-            lock.lock()
-            defer { lock.unlock() }
-            return didTimeOut
-        }
-    }
-
-    private final class LockedTask: @unchecked Sendable {
-        private let lock = NSLock()
-        private var task: Task<Void, Never>?
-        private var cancelled = false
-
-        func store(_ task: Task<Void, Never>) {
-            lock.lock()
-            let alreadyCancelled = cancelled
-            if !alreadyCancelled {
-                self.task = task
-            }
-            lock.unlock()
-            if alreadyCancelled {
-                task.cancel()
-            }
-        }
-
-        func cancel() {
-            lock.lock()
-            cancelled = true
-            let task = self.task
-            self.task = nil
-            lock.unlock()
-            task?.cancel()
-        }
-    }
-
     private let connection: any IMAPClientTransport
     private let commandTimeout: TimeInterval
     private let doneResponseTimeout: TimeInterval
@@ -125,9 +70,9 @@ final class IMAPClient {
     }
 
     func connect() async throws {
-        try await withDeadline(commandTimeout) {
+        try await withInactivityTimeout(commandTimeout) { watchdog in
             try await connection.connect()
-            // Consume the server greeting (`* OK ...`).
+            watchdog.touch()
             _ = try await connection.readLine()
         }
     }
@@ -139,7 +84,7 @@ final class IMAPClient {
     // MARK: - Authentication
 
     func authenticate(email: String, accessToken: String) async throws {
-        try await withDeadline(commandTimeout) {
+        try await withInactivityTimeout(commandTimeout) { watchdog in
             let authString = "user=\(email)\u{01}auth=Bearer \(accessToken)\u{01}\u{01}"
             let encoded = Data(authString.utf8).base64EncodedString()
             let tag = nextTag()
@@ -147,9 +92,8 @@ final class IMAPClient {
 
             while true {
                 let line = try await connection.readLine()
+                watchdog.touch()
                 if line.hasPrefix("+ ") {
-                    // Server returned a base64 error challenge; send an empty line to
-                    // let it surface the tagged NO response.
                     try await connection.send("")
                     continue
                 }
@@ -165,13 +109,14 @@ final class IMAPClient {
 
     @discardableResult
     func selectInbox() async throws -> MailboxState {
-        try await withDeadline(commandTimeout) {
+        try await withInactivityTimeout(commandTimeout) { watchdog in
             let tag = nextTag()
             try await connection.send("\(tag) SELECT INBOX")
             var state = MailboxState(uidValidity: 0, uidNext: 0, exists: 0)
 
             while true {
                 let line = try await connection.readLine()
+                watchdog.touch()
                 if let exists = IMAPParser.parseUntagged(line, suffix: "EXISTS") {
                     state.exists = exists
                 }
@@ -196,36 +141,23 @@ final class IMAPClient {
     /// so a half-open socket cannot hang indefinitely.
     func idle(timeout: TimeInterval) async throws -> IdleEvent {
         let tag = nextTag()
-        try await withDeadline(commandTimeout) {
-            try await connection.send("\(tag) IDLE")
-            // Expect the `+ idling` continuation.
-            let cont = try await connection.readLine()
-            guard cont.hasPrefix("+") else {
-                throw IMAPError.unexpected(cont)
-            }
-        }
+        try await enterIdle(tag: tag)
 
-        let gate = DoneGate()
-        let doneFlag = TimeoutFlag()
-        let doneWatchdog = LockedTask()
+        let gate = IMAPDoneGate()
         let connection = connection
-        let doneResponseTimeout = doneResponseTimeout
+        let doneWatchdog = IMAPActivityWatchdog(timeout: doneResponseTimeout) {
+            connection.cancel()
+        }
 
         let sendDone: @Sendable () async -> Void = {
             guard await gate.claim() else { return }
-            doneWatchdog.store(Task {
-                let ns = UInt64(max(doneResponseTimeout, 0) * 1_000_000_000)
-                try? await Task.sleep(nanoseconds: ns)
-                guard !Task.isCancelled else { return }
-                doneFlag.markTimedOut()
-                connection.cancel()
-            })
+            doneWatchdog.touch()
             try? await connection.sendRaw("DONE\r\n")
         }
 
         let timeoutTask = Task {
-            let ns = UInt64(max(timeout, 0) * 1_000_000_000)
-            try? await Task.sleep(nanoseconds: ns)
+            let nanoseconds = UInt64(max(timeout, 0) * 1_000_000_000)
+            try? await Task.sleep(nanoseconds: nanoseconds)
             guard !Task.isCancelled else { return }
             await sendDone()
         }
@@ -234,44 +166,16 @@ final class IMAPClient {
             doneWatchdog.cancel()
         }
 
-        var event: IdleEvent?
-        do {
-            while true {
-                let line = try await connection.readLine()
-                if let exists = IMAPParser.parseUntagged(line, suffix: "EXISTS") {
-                    event = .newMessages(exists: exists)
-                    await sendDone()
-                } else if let sequenceNumber = IMAPParser.parseExpunge(line) {
-                    if event == nil {
-                        event = .expunged(sequenceNumber: sequenceNumber)
-                    }
-                    await sendDone()
-                } else if Self.isFlagFetch(line) {
-                    if event == nil {
-                        event = .mailboxChanged
-                    }
-                    await sendDone()
-                }
-                if line.hasPrefix("\(tag) OK") {
-                    return event ?? .timedOut
-                }
-                if line.hasPrefix("\(tag) NO") || line.hasPrefix("\(tag) BAD") {
-                    throw IMAPError.unexpected(line)
-                }
-            }
-        } catch {
-            if doneFlag.isTimedOut {
-                throw IMAPError.timedOut
-            }
-            throw error
-        }
+        return try await readIdleUntilTagged(tag: tag, doneWatchdog: doneWatchdog, sendDone: sendDone)
     }
 
     // MARK: - Fetch headers
 
     /// Fetches headers for UIDs in `[fromUID, *]` (i.e. UID >= fromUID).
+    /// Resets the inactivity deadline on every line/literal read so large
+    /// backlogs do not get discarded by a fixed total timeout.
     func fetchHeaders(fromUID: Int) async throws -> [MessageHeader] {
-        try await withDeadline(commandTimeout) {
+        try await withInactivityTimeout(commandTimeout) { watchdog in
             let tag = nextTag()
             let fields = "BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)]"
             try await connection.send("\(tag) UID FETCH \(fromUID):* (UID X-GM-THRID \(fields))")
@@ -279,8 +183,9 @@ final class IMAPClient {
             var headers: [MessageHeader] = []
             while true {
                 let line = try await connection.readLine()
+                watchdog.touch()
                 if line.hasPrefix("* "), line.uppercased().contains("FETCH") {
-                    if let header = try await parseFetch(line) {
+                    if let header = try await parseFetch(line, watchdog: watchdog) {
                         headers.append(header)
                     }
                     continue
@@ -294,12 +199,75 @@ final class IMAPClient {
         }
     }
 
-    private func parseFetch(_ firstLine: String) async throws -> MessageHeader? {
+    // MARK: - Private helpers
+
+    private func enterIdle(tag: String) async throws {
+        try await withInactivityTimeout(commandTimeout) { watchdog in
+            try await connection.send("\(tag) IDLE")
+            let cont = try await connection.readLine()
+            watchdog.touch()
+            guard cont.hasPrefix("+") else {
+                throw IMAPError.unexpected(cont)
+            }
+        }
+    }
+
+    private func readIdleUntilTagged(
+        tag: String,
+        doneWatchdog: IMAPActivityWatchdog,
+        sendDone: @Sendable () async -> Void
+    ) async throws -> IdleEvent {
+        var event: IdleEvent?
+        do {
+            while true {
+                let line = try await connection.readLine()
+                if let pushed = Self.parseIdlePush(line) {
+                    event = Self.mergeIdleEvent(current: event, incoming: pushed)
+                    await sendDone()
+                }
+                if line.hasPrefix("\(tag) OK") {
+                    return event ?? .timedOut
+                }
+                if line.hasPrefix("\(tag) NO") || line.hasPrefix("\(tag) BAD") {
+                    throw IMAPError.unexpected(line)
+                }
+            }
+        } catch {
+            if doneWatchdog.isTimedOut {
+                throw IMAPError.timedOut
+            }
+            throw error
+        }
+    }
+
+    private static func parseIdlePush(_ line: String) -> IdleEvent? {
+        if let exists = IMAPParser.parseUntagged(line, suffix: "EXISTS") {
+            return .newMessages(exists: exists)
+        }
+        if let sequenceNumber = IMAPParser.parseExpunge(line) {
+            return .expunged(sequenceNumber: sequenceNumber)
+        }
+        if isFlagFetch(line) {
+            return .mailboxChanged
+        }
+        return nil
+    }
+
+    private static func mergeIdleEvent(current: IdleEvent?, incoming: IdleEvent) -> IdleEvent {
+        if case .newMessages = incoming {
+            return incoming
+        }
+        return current ?? incoming
+    }
+
+    private func parseFetch(_ firstLine: String, watchdog: IMAPActivityWatchdog) async throws -> MessageHeader? {
         guard let literalSize = IMAPParser.parseLiteralSize(firstLine) else {
             return nil
         }
         let block = try await connection.readBytes(literalSize)
+        watchdog.touch()
         let trailingLine = try await connection.readLine()
+        watchdog.touch()
         return IMAPParser.parseFetch(firstLine: firstLine, trailingLine: trailingLine, headerBlock: block)
     }
 
@@ -308,25 +276,21 @@ final class IMAPClient {
         return line.hasPrefix("* ") && uppercased.contains("FETCH") && uppercased.contains("FLAGS")
     }
 
-    private func withDeadline<T>(
+    private func withInactivityTimeout<T>(
         _ timeout: TimeInterval,
-        operation: () async throws -> T
+        operation: (IMAPActivityWatchdog) async throws -> T
     ) async throws -> T {
-        let flag = TimeoutFlag()
         let connection = connection
-        let timer = Task {
-            let ns = UInt64(max(timeout, 0) * 1_000_000_000)
-            try? await Task.sleep(nanoseconds: ns)
-            guard !Task.isCancelled else { return }
-            flag.markTimedOut()
+        let watchdog = IMAPActivityWatchdog(timeout: timeout) {
             connection.cancel()
         }
-        defer { timer.cancel() }
+        watchdog.touch()
+        defer { watchdog.cancel() }
 
         do {
-            return try await operation()
+            return try await operation(watchdog)
         } catch {
-            if flag.isTimedOut {
+            if watchdog.isTimedOut {
                 throw IMAPError.timedOut
             }
             throw error

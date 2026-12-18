@@ -109,6 +109,63 @@ final class IMAPClientTests: XCTestCase {
         XCTAssertEqual(batches[0].count, 100)
         XCTAssertEqual(batches[1].count, 5)
     }
+
+    func testFetchHeadersResetsInactivityDeadlineOnProgress() async throws {
+        let raw = "From: Alice <alice@example.com>\r\nSubject: Slow\r\nDate: Tue, 02 Jun 2026 12:00:00 +0000\r\n\r\n"
+        let block = Data(raw.utf8)
+        let lines = (1...3).flatMap { index in
+            [
+                "* \(index) FETCH (UID \(index) X-GM-THRID 100 "
+                    + "BODY[HEADER.FIELDS (FROM SUBJECT DATE)] {\(block.count)}",
+                ")"
+            ]
+        } + ["A0001 OK FETCH completed"]
+        // Total duration ~9 * 0.05s = 0.45s > commandTimeout (0.15s), but each read progresses within 0.05s.
+        let connection = SlowProgressIMAPConnection(
+            lines: lines,
+            byteChunks: [block, block, block],
+            delayPerRead: 0.05
+        )
+        let client = IMAPClient(connection: connection, commandTimeout: 0.15)
+
+        let headers = try await client.fetchHeaders(fromUID: 1)
+
+        XCTAssertEqual(headers.map(\.uid), [1, 2, 3])
+    }
+}
+
+final class SlowProgressIMAPConnection: IMAPClientTransport, @unchecked Sendable {
+    private let lock = NSLock()
+    private var lines: [String]
+    private var byteChunks: [Data]
+    private let delayPerRead: TimeInterval
+
+    init(lines: [String], byteChunks: [Data], delayPerRead: TimeInterval) {
+        self.lines = lines
+        self.byteChunks = byteChunks
+        self.delayPerRead = delayPerRead
+    }
+
+    func connect() async throws {}
+    func cancel() {}
+    func send(_: String) async throws {}
+    func sendRaw(_: String) async throws {}
+
+    func readLine() async throws -> String {
+        try await Task.sleep(nanoseconds: UInt64(delayPerRead * 1_000_000_000))
+        return try lock.withLock {
+            guard !lines.isEmpty else { throw IMAPConnection.ConnectionError.closed }
+            return lines.removeFirst()
+        }
+    }
+
+    func readBytes(_: Int) async throws -> Data {
+        try await Task.sleep(nanoseconds: UInt64(delayPerRead * 1_000_000_000))
+        return lock.withLock {
+            guard !byteChunks.isEmpty else { return Data() }
+            return byteChunks.removeFirst()
+        }
+    }
 }
 
 final class ScriptedIMAPConnection: IMAPClientTransport, @unchecked Sendable {

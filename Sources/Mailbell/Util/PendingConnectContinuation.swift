@@ -3,40 +3,54 @@ import Foundation
 /// Owns the single completion of an in-progress `NWConnection` connect attempt.
 ///
 /// Network.framework can report readiness, failure, or cancellation, and a
-/// `cancel()` issued before readiness may produce no callback at all. Holding
-/// the continuation under a lock lets cancellation and timeouts finish the
-/// attempt deterministically while guaranteeing at-most-once resume.
+/// `cancel()` issued before readiness (or even before `store` runs) may produce
+/// no callback at all. Holding both the continuation and any early outcome
+/// under one lock guarantees at-most-once resume and ensures a late `store()`
+/// resolves immediately instead of hanging.
 ///
 /// Adapted from martonpaulo/mailbell (MIT).
 final class PendingConnectContinuation: @unchecked Sendable {
     private let lock = NSLock()
     private var continuation: CheckedContinuation<Void, Error>?
+    private var completedResult: Result<Void, Error>?
 
     var isPending: Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return continuation != nil
+        lock.withLock {
+            continuation != nil && completedResult == nil
+        }
     }
 
     func store(_ continuation: CheckedContinuation<Void, Error>) {
-        lock.lock()
-        defer { lock.unlock() }
-        self.continuation = continuation
+        let earlyResult: Result<Void, Error>? = lock.withLock {
+            if let existing = completedResult {
+                return existing
+            }
+            self.continuation = continuation
+            return nil
+        }
+
+        if let earlyResult {
+            continuation.resume(with: earlyResult)
+        }
     }
 
     @discardableResult
     func finish(throwing error: Error?) -> Bool {
-        lock.lock()
-        let continuation = self.continuation
-        self.continuation = nil
-        lock.unlock()
-
-        guard let continuation else { return false }
-        if let error {
-            continuation.resume(throwing: error)
-        } else {
-            continuation.resume()
+        let result: Result<Void, Error> = error.map(Result.failure) ?? .success(())
+        let pending: CheckedContinuation<Void, Error>? = lock.withLock {
+            if completedResult != nil {
+                return nil
+            }
+            completedResult = result
+            let stored = continuation
+            continuation = nil
+            return stored
         }
-        return true
+
+        if let pending {
+            pending.resume(with: result)
+            return true
+        }
+        return false
     }
 }

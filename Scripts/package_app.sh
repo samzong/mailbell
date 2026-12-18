@@ -6,36 +6,10 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 CONFIG="release"
-BUNDLE_ID="com.samzong.mailbell"
 APP_NAME="Mailbell"
 BUILD_DIR="build"
 APP_DIR="${BUILD_DIR}/${APP_NAME}.app"
 ASSETS="Resources/Assets.xcassets"
-
-read_dotenv_var() {
-  local key="$1"
-  [[ -f .env ]] || return 0
-  python3 - "$key" <<'PY'
-import sys
-from pathlib import Path
-
-key = sys.argv[1]
-for raw in Path(".env").read_text(encoding="utf-8").splitlines():
-    line = raw.strip()
-    if not line or line.startswith("#") or "=" not in line:
-        continue
-    k, v = line.split("=", 1)
-    if k.strip() == key:
-        val = v.strip()
-        if len(val) >= 2 and val[0] == val[-1] and val[0] in ('"', "'"):
-            val = val[1:-1]
-        print(val)
-        break
-PY
-}
-
-SIGN_IDENTITY="${CODE_SIGN_IDENTITY:-$(read_dotenv_var CODE_SIGN_IDENTITY)}"
-SIGN_IDENTITY="${SIGN_IDENTITY:--}"
 
 echo "Generating app icons…"
 chmod +x Scripts/generate_app_icon.sh
@@ -66,18 +40,8 @@ xcrun actool --compile "${APP_DIR}/Contents/Resources" \
   --output-partial-info-plist /dev/null \
   "${ASSETS}" >/dev/null
 
-if [[ "${SIGN_IDENTITY}" == "-" ]]; then
-  echo "Signing ad-hoc…"
-  codesign --force --sign - --requirements "=designated => identifier \"${BUNDLE_ID}\"" "${APP_DIR}"
-else
-  echo "Signing with identity: ${SIGN_IDENTITY}…"
-  sign_args=(--force --sign "${SIGN_IDENTITY}")
-  if [[ "${SIGN_IDENTITY}" == "Developer ID"* ]]; then
-    sign_args+=(--timestamp --options runtime)
-  fi
-  codesign "${sign_args[@]}" "${APP_DIR}"
-fi
-codesign --verify --deep --strict "${APP_DIR}"
+echo "Signing ${APP_DIR}…"
+Scripts/codesign_app.sh "${APP_DIR}"
 
 echo "Done: ${APP_DIR}"
 echo "Run with: open ${APP_DIR}"

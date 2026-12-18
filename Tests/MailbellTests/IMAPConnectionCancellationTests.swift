@@ -9,35 +9,45 @@ final class IMAPConnectionCancellationTests: XCTestCase {
     func testCancelBeforeReadinessFinishesTheAttemptAsClosed() async throws {
         // 192.0.2.0/24 is TEST-NET-1 (RFC 5737): non-routable, so readiness cannot arrive.
         let connection = IMAPConnection(host: "192.0.2.1", port: 993)
-        let connected = Task { try await connection.connect() }
+        let finished = expectation(description: "cancelled connect finishes promptly")
+        let outcome = ResultBox<Error?>()
+
+        let task = Task {
+            do {
+                try await connection.connect()
+                outcome.set(nil)
+            } catch {
+                outcome.set(error)
+            }
+            finished.fulfill()
+        }
+        defer { task.cancel() }
 
         try await Task.sleep(nanoseconds: 100_000_000)
         connection.cancel()
 
-        do {
-            _ = try await withTimeout(seconds: 5) { try await connected.value }
-            XCTFail("Expected cancelled connect to fail")
-        } catch is IMAPConnection.ConnectionError {
-            // Expected cancellation outcome.
-        } catch is TimeoutError {
-            XCTFail("connect() stayed suspended after cancel()")
-        }
+        await fulfillment(of: [finished], timeout: 5)
+        XCTAssertTrue(
+            outcome.value is IMAPConnection.ConnectionError,
+            "Expected ConnectionError, got \(String(describing: outcome.value))"
+        )
     }
 
     func testRepeatedConnectAndCancelCyclesAllFinish() async throws {
-        for _ in 0..<5 {
+        for iteration in 0..<5 {
             let connection = IMAPConnection(host: "192.0.2.1", port: 993)
-            let connected = Task { try await connection.connect() }
+            let finished = expectation(description: "cycle \(iteration) finishes promptly")
+
+            let task = Task {
+                _ = try? await connection.connect()
+                finished.fulfill()
+            }
+            defer { task.cancel() }
+
             try await Task.sleep(nanoseconds: 20_000_000)
             connection.cancel()
 
-            do {
-                _ = try await withTimeout(seconds: 5) { try await connected.value }
-            } catch is TimeoutError {
-                return XCTFail("Cancelled connect leaked as a suspended task")
-            } catch {
-                // Any thrown error confirms the attempt finished.
-            }
+            await fulfillment(of: [finished], timeout: 5)
         }
     }
 
@@ -64,16 +74,45 @@ final class IMAPConnectionCancellationTests: XCTestCase {
                 if pending.finish(throwing: nil) { finishedCount.increment() }
             }
             DispatchQueue.global().async {
-                if pending.finish(throwing: IMAPConnection.ConnectionError.closed) { finishedCount.increment() }
+                if pending.finish(throwing: IMAPConnection.ConnectionError.closed) {
+                    finishedCount.increment()
+                }
             }
             DispatchQueue.global().async {
-                if pending.finish(throwing: IMAPConnection.ConnectionError.notReady("race")) { finishedCount.increment() }
+                if pending.finish(throwing: IMAPConnection.ConnectionError.notReady("race")) {
+                    finishedCount.increment()
+                }
             }
         }
 
         _ = try? await outcome
         try await Task.sleep(nanoseconds: 50_000_000)
         XCTAssertEqual(finishedCount.value, 1)
+        XCTAssertFalse(pending.isPending)
+    }
+
+    func testCancelBeforeStoreImmediatelyResumesLateContinuation() async {
+        let pending = PendingConnectContinuation()
+        pending.finish(throwing: IMAPConnection.ConnectionError.closed)
+
+        let finished = expectation(description: "late store resolves immediately")
+        let outcome = ResultBox<Error?>()
+
+        let task = Task {
+            do {
+                try await withCheckedThrowingContinuation { continuation in
+                    pending.store(continuation)
+                }
+                outcome.set(nil)
+            } catch {
+                outcome.set(error)
+            }
+            finished.fulfill()
+        }
+        defer { task.cancel() }
+
+        await fulfillment(of: [finished], timeout: 2)
+        XCTAssertEqual(outcome.value as? IMAPConnection.ConnectionError, .closed)
         XCTAssertFalse(pending.isPending)
     }
 
@@ -84,38 +123,29 @@ final class IMAPConnectionCancellationTests: XCTestCase {
         XCTAssertFalse(pending.finish(throwing: nil))
     }
 
-    private struct TimeoutError: Error {}
-
     private final class Counter: @unchecked Sendable {
         private let lock = NSLock()
         private var count = 0
 
         var value: Int {
-            lock.lock()
-            defer { lock.unlock() }
-            return count
+            lock.withLock { count }
         }
 
         func increment() {
-            lock.lock()
-            count += 1
-            lock.unlock()
+            lock.withLock { count += 1 }
         }
     }
 
-    private func withTimeout<T: Sendable>(
-        seconds: Double,
-        operation: @escaping @Sendable () async throws -> T
-    ) async throws -> T {
-        try await withThrowingTaskGroup(of: T.self) { group in
-            group.addTask { try await operation() }
-            group.addTask {
-                try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
-                throw TimeoutError()
-            }
-            guard let result = try await group.next() else { throw TimeoutError() }
-            group.cancelAll()
-            return result
+    private final class ResultBox<T>: @unchecked Sendable {
+        private let lock = NSLock()
+        private var storage: T?
+
+        var value: T? {
+            lock.withLock { storage }
+        }
+
+        func set(_ newValue: T) {
+            lock.withLock { storage = newValue }
         }
     }
 }
