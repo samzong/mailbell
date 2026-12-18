@@ -3,6 +3,23 @@ import Foundation
 import XCTest
 
 final class IMAPClientTests: XCTestCase {
+    func testSelectInboxUsesReadOnlyExamineCommand() async throws {
+        let connection = ScriptedIMAPConnection(lines: [
+            "* 7 EXISTS",
+            "* OK [UIDVALIDITY 101] UIDs valid",
+            "* OK [UIDNEXT 202] Predicted next UID",
+            "A0001 OK [READ-ONLY] EXAMINE completed"
+        ])
+        let client = IMAPClient(connection: connection)
+
+        let state = try await client.selectInbox()
+
+        XCTAssertEqual(connection.sentLines, ["A0001 EXAMINE INBOX"])
+        XCTAssertEqual(state.exists, 7)
+        XCTAssertEqual(state.uidValidity, 101)
+        XCTAssertEqual(state.uidNext, 202)
+    }
+
     func testIdlePreservesExistsCount() async throws {
         let connection = ScriptedIMAPConnection(lines: [
             "+ idling",

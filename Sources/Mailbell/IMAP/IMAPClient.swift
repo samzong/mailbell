@@ -105,13 +105,15 @@ final class IMAPClient {
         }
     }
 
-    // MARK: - Select
+    // MARK: - Select (read-only)
 
+    /// Opens `INBOX` strictly read-only via `EXAMINE` (RFC 3501 §6.3.2),
+    /// returning the mailbox checkpoint without permitting flag mutations.
     @discardableResult
     func selectInbox() async throws -> MailboxState {
         try await withInactivityTimeout(commandTimeout) { watchdog in
             let tag = nextTag()
-            try await connection.send("\(tag) SELECT INBOX")
+            try await connection.send("\(tag) EXAMINE INBOX")
             var state = MailboxState(uidValidity: 0, uidNext: 0, exists: 0)
 
             while true {

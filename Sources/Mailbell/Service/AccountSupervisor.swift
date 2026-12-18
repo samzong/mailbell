@@ -33,18 +33,19 @@ final class AccountSupervisor {
 
     private let configProvider: () -> OAuthConfig?
     private let accountStore: AccountStore
-    private var accounts: [MailAccount]
-    private var monitors: [UUID: MailMonitor] = [:]
+    var accounts: [MailAccount]
+    var monitors: [UUID: MailMonitor] = [:]
     private var statuses: [UUID: MonitorStatus] = [:]
     private var connectionErrors: [UUID: String] = [:]
     private var notificationErrors: [UUID: String] = [:]
     private var webmailOpenErrors: [UUID: String] = [:]
     private var isAuthenticating = false
 
-    private let pathMonitor = NWPathMonitor()
-    private let pathQueue = DispatchQueue(label: AppIdentity.dispatchQueueLabel("path"))
-    private var lastPathSatisfied = true
-    private var wakeObserver: NSObjectProtocol?
+    let pathMonitor = NWPathMonitor()
+    let pathQueue = DispatchQueue(label: AppIdentity.dispatchQueueLabel("path"))
+    var lastPathFingerprint: NetworkPathFingerprint?
+    let workspaceObservers = WorkspaceObserverBox()
+    var reconnectAllTask: Task<Void, Never>?
 
     init(configProvider: @escaping () -> OAuthConfig? = OAuthConfig.load, accountStore: AccountStore = AccountStore()) {
         self.configProvider = configProvider
@@ -53,6 +54,12 @@ final class AccountSupervisor {
         setupNetworkMonitoring()
         setupSleepWakeObservers()
         startEnabledAccounts()
+    }
+
+    deinit {
+        reconnectAllTask?.cancel()
+        pathMonitor.cancel()
+        workspaceObservers.removeAll()
     }
 
     var accountStates: [AccountRuntimeState] {
@@ -173,19 +180,6 @@ final class AccountSupervisor {
         publish()
     }
 
-    func forceReconnectAll() {
-        let enabledAccounts = accounts.filter(\.isEnabled)
-        for (index, account) in enabledAccounts.enumerated() {
-            let jitter = UInt64.random(in: 0 ... 300_000_000)
-            let stagger = UInt64(index) * 300_000_000
-            Task { @MainActor [weak self] in
-                try? await Task.sleep(nanoseconds: jitter + stagger)
-                self?.reconnectIfSessionExists(accountID: account.id)
-            }
-        }
-        publish()
-    }
-
     private func upsertSignedInAccount(email: String, providerID: MailProviderID) -> MailAccount {
         if var existing = accounts.first(where: {
             $0.providerID == providerID && $0.email.caseInsensitiveCompare(email) == .orderedSame
@@ -208,14 +202,7 @@ final class AccountSupervisor {
         return try await OAuthClient(config: config).signIn()
     }
 
-    private func startEnabledAccounts() {
-        for account in accounts where account.isEnabled {
-            start(account)
-        }
-        publish()
-    }
-
-    private func start(_ account: MailAccount) {
+    func start(_ account: MailAccount) {
         guard let monitor = ensureMonitor(for: account) else { return }
         guard let hasSession = hasStoredSession(monitor, accountID: account.id) else { return }
         if hasSession {
@@ -225,7 +212,7 @@ final class AccountSupervisor {
         }
     }
 
-    private func reconnectIfSessionExists(accountID: UUID) {
+    func reconnectIfSessionExists(accountID: UUID) {
         guard let account = accounts.first(where: { $0.id == accountID && $0.isEnabled }) else { return }
         guard let monitor = ensureMonitor(for: account) else { return }
         guard let hasSession = hasStoredSession(monitor, accountID: accountID) else {
@@ -270,7 +257,7 @@ final class AccountSupervisor {
         return .signedOut
     }
 
-    private func publish() {
+    func publish() {
         delegate?.accountSupervisorDidUpdate(states: accountStates, aggregateStatus: aggregateStatus)
     }
 }
@@ -306,40 +293,6 @@ extension AccountSupervisor {
                 webmailOpenErrors[accountID] = message
             }
             publish()
-        }
-    }
-}
-
-private extension AccountSupervisor {
-    func setupNetworkMonitoring() {
-        pathMonitor.pathUpdateHandler = { [weak self] path in
-            let satisfied = path.status == .satisfied
-            Task { @MainActor in
-                self?.handlePathUpdate(satisfied: satisfied)
-            }
-        }
-        pathMonitor.start(queue: pathQueue)
-    }
-
-    func handlePathUpdate(satisfied: Bool) {
-        let recovered = satisfied && !lastPathSatisfied
-        lastPathSatisfied = satisfied
-        if recovered {
-            Log.info("Network recovered; forcing account reconnects.")
-            forceReconnectAll()
-        }
-    }
-
-    func setupSleepWakeObservers() {
-        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.didWakeNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor in
-                Log.info("System woke; forcing account reconnects.")
-                self?.forceReconnectAll()
-            }
         }
     }
 }

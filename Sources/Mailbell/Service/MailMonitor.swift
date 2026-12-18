@@ -6,37 +6,80 @@ protocol MailMonitorDelegate: AnyObject {
 }
 
 /// Runs one account's IMAP connection state machine:
-/// token refresh, IMAP connect/select/IDLE, gap-fill on reconnect, and token revocation.
-final class MailMonitor {
+/// coalesced token refresh, read-only IMAP connect/EXAMINE/IDLE, gap-fill on
+/// reconnect, generation-guarded lifecycle, and token revocation handling.
+///
+/// Generation-guarded lifecycle and single-retry `authFailed` refresh patterns
+/// adapted from martonpaulo/mailbell (MIT).
+final class MailMonitor: @unchecked Sendable {
+    typealias ClientFactory = @Sendable () -> IMAPClient
+    typealias IdleTimeoutProvider = @Sendable () -> TimeInterval
+    typealias BackoffDelayProvider = @Sendable (TimeInterval) -> TimeInterval
+
     weak var delegate: MailMonitorDelegate?
 
-    private(set) var account: MailAccount
-    private let config: OAuthConfig
-    private let store: TokenStore
+    /// Randomized IDLE re-arm range below RFC 2177's 29-minute server limit
+    /// so multiple accounts do not re-arm in lockstep.
+    static let defaultIdleTimeoutRange: ClosedRange<TimeInterval> = (22 * 60)...(26 * 60)
+    static let maxBackoffSeconds: TimeInterval = 60
+
+    private let stateLock = NSLock()
+    private var _account: MailAccount
     private var checkpoint: CheckpointStore
-    private let oauth: OAuthClient
+    private let tokenProvider: AccountTokenProvider
+    private let clientFactory: ClientFactory
+    private let idleTimeoutProvider: IdleTimeoutProvider
+    private let backoffDelayProvider: BackoffDelayProvider
+    private let runState = MonitorRunState()
 
-    private var client: IMAPClient?
-    private var runTask: Task<Void, Never>?
-
-    /// IDLE re-arm window: below the 29-minute IMAP limit (RFC 2177).
-    private let idleTimeout: TimeInterval = 25 * 60
-
-    init(account: MailAccount, config: OAuthConfig, tokenStore: TokenStore? = nil) {
-        self.account = account
-        self.config = config
-        store = tokenStore ?? TokenStore(accountID: account.id, providerID: account.providerID)
+    init(
+        account: MailAccount,
+        config: OAuthConfig,
+        tokenStore: TokenStore? = nil,
+        tokenProvider: AccountTokenProvider? = nil,
+        clientFactory: @escaping ClientFactory = { IMAPClient() },
+        idleTimeoutProvider: @escaping IdleTimeoutProvider = {
+            TimeInterval.random(in: MailMonitor.defaultIdleTimeoutRange)
+        },
+        backoffDelayProvider: @escaping BackoffDelayProvider = { cap in
+            let clamped = max(cap, 0.5)
+            return TimeInterval.random(in: (clamped * 0.5)...clamped)
+        }
+    ) {
+        _account = account
         checkpoint = CheckpointStore(accountID: account.id)
-        oauth = OAuthClient(config: config)
+        self.tokenProvider = tokenProvider ?? AccountTokenProvider(
+            accountID: account.id,
+            providerID: account.providerID,
+            config: config,
+            tokenStore: tokenStore
+        )
+        self.clientFactory = clientFactory
+        self.idleTimeoutProvider = idleTimeoutProvider
+        self.backoffDelayProvider = backoffDelayProvider
+    }
+
+    var account: MailAccount {
+        stateLock.withLock { _account }
+    }
+
+    var currentRunGeneration: Int {
+        runState.currentGeneration
+    }
+
+    func isCurrentRun(_ generation: Int) -> Bool {
+        runState.isCurrent(generation)
     }
 
     func hasStoredSession() throws -> Bool {
-        try store.hasStoredSession()
+        try tokenProvider.hasStoredSession()
     }
 
     func updateAccount(_ account: MailAccount) {
-        self.account = account
-        checkpoint = CheckpointStore(accountID: account.id)
+        stateLock.withLock {
+            _account = account
+            checkpoint = CheckpointStore(accountID: account.id)
+        }
     }
 
     // MARK: - Public actions
@@ -44,60 +87,52 @@ final class MailMonitor {
     func start() {
         guard account.isEnabled else { return }
         do {
-            guard try store.hasStoredSession() else { return }
+            guard try tokenProvider.hasStoredSession() else { return }
         } catch {
             Log.error("Keychain read failed: \(error.localizedDescription)")
             notifyStatus(.error, error: error.localizedDescription)
             return
         }
-        runTask?.cancel()
-        client?.disconnect()
-        client = nil
-        runTask = Task { [weak self] in
-            await self?.runLoop()
+
+        let generation = runState.beginNewRun()
+        let task = Task<Void, Never> { [weak self] in
+            await self?.runLoop(generation: generation)
         }
+        runState.attachTask(task, for: generation)
     }
 
     func stop(clearSession: Bool = false) {
-        runTask?.cancel()
-        runTask = nil
-        client?.disconnect()
-        client = nil
+        runState.retireCurrentRun()
         if clearSession {
-            store.clear()
-            checkpoint.reset()
+            tokenProvider.clear()
+            stateLock.withLock { checkpoint.reset() }
         }
         notifyStatus(.signedOut)
     }
 
-    /// Forces the current connection to drop so the run loop reconnects promptly
-    /// (used on network-available and wake).
+    /// Cleanly drops the active IMAP connection before system sleep without
+    /// marking the account signed out; wake resumes via `start()`.
+    func suspendForSleep() {
+        runState.retireCurrentRun()
+    }
+
+    /// Drops the active socket so the current run loop reconnects promptly.
     func forceReconnect() {
-        client?.disconnect()
+        runState.disconnectActiveClient()
     }
 
     // MARK: - Run loop (state machine)
 
-    private func runLoop() async {
-        var backoff: TimeInterval = 1
-        while !Task.isCancelled {
+    private func runLoop(generation: Int) async {
+        var backoffCap: TimeInterval = 1
+        while !Task.isCancelled, runState.isCurrent(generation) {
             do {
-                notifyStatus(.connecting)
-                let accessToken = try await validAccessToken()
-                let email = account.email
-
-                let client = IMAPClient()
-                self.client = client
-                try await client.connect()
-                try await client.authenticate(email: email, accessToken: accessToken)
-                let mailbox = try await client.selectInbox()
-                try await reconcileCheckpoint(mailbox: mailbox, client: client, email: email)
-
-                backoff = 1
-                notifyStatus(.connected)
-                try await idleLoop(client: client)
+                try await runSession(generation: generation) {
+                    backoffCap = 1
+                }
             } catch {
-                let shouldRetry = await handleRunError(error, backoff: &backoff)
+                guard runState.isCurrent(generation) else { return }
+                let shouldRetry = await handleRunError(error, generation: generation, backoffCap: &backoffCap)
                 if !shouldRetry {
                     return
                 }
@@ -105,132 +140,195 @@ final class MailMonitor {
         }
     }
 
-    private func handleRunError(_ error: Error, backoff: inout TimeInterval) async -> Bool {
-        if let tokenError = error as? TokenStore.TokenStoreError {
-            return handleTokenStoreError(tokenError)
+    private func runSession(generation: Int, onConnected: () -> Void) async throws {
+        notifyStatus(.connecting, generation: generation)
+        let accessToken = try await tokenProvider.validAccessToken()
+        guard runState.isCurrent(generation) else { return }
+
+        let email = account.email
+        let client = clientFactory()
+        guard runState.attachClient(client, for: generation) else {
+            client.disconnect()
+            return
         }
-        if let keychainError = error as? Keychain.KeychainError {
-            Log.error("Keychain error: \(keychainError.localizedDescription)")
-            notifyStatus(.error, error: keychainError.localizedDescription)
-            return false
+
+        try await client.connect()
+        guard runState.isCurrent(generation) else {
+            client.disconnect()
+            return
         }
-        if let oauthError = error as? OAuthClient.OAuthError {
-            return await handleOAuthError(oauthError, backoff: &backoff)
+
+        try await authenticateWithSingleRefresh(
+            client: client,
+            email: email,
+            accessToken: accessToken,
+            generation: generation
+        )
+        guard runState.isCurrent(generation) else {
+            client.disconnect()
+            return
         }
-        if Task.isCancelled { return false }
-        Log.error("Connection dropped: \(error.localizedDescription)")
-        return await backOff(&backoff, error: error.localizedDescription)
+
+        let mailbox = try await client.selectInbox()
+        guard runState.isCurrent(generation) else {
+            client.disconnect()
+            return
+        }
+
+        reconcileCheckpoint(mailbox: mailbox)
+        onConnected()
+        notifyStatus(.connected, generation: generation)
+        try await idleLoop(client: client, generation: generation)
     }
 
-    private func handleTokenStoreError(_ error: TokenStore.TokenStoreError) -> Bool {
-        switch error {
-        case .decodingFailed, .missingRefreshToken:
-            Log.error("Saved session unusable: \(error.localizedDescription)")
-            notifyStatus(.reauthRequired, error: error.localizedDescription)
-        case .encodingFailed:
-            Log.error("Failed to persist session: \(error.localizedDescription)")
-            notifyStatus(.error, error: error.localizedDescription)
-        }
-        return false
-    }
-
-    private func handleOAuthError(_ error: OAuthClient.OAuthError, backoff: inout TimeInterval) async -> Bool {
-        switch error {
-        case .refreshFailed, .noRefreshToken:
-            Log.error("Token revoked: \(error.localizedDescription)")
-            notifyStatus(.reauthRequired, error: error.localizedDescription)
-            return false
-        case .refreshUnavailable:
-            if Task.isCancelled { return false }
-            Log.error("Token refresh deferred: \(error.localizedDescription)")
-            return await backOff(&backoff, error: error.localizedDescription)
-        default:
-            notifyStatus(.reauthRequired, error: error.localizedDescription)
-            return false
+    private func authenticateWithSingleRefresh(
+        client: IMAPClient,
+        email: String,
+        accessToken: String,
+        generation: Int
+    ) async throws {
+        do {
+            try await client.authenticate(email: email, accessToken: accessToken)
+        } catch let error as IMAPClient.IMAPError {
+            guard case .authFailed = error else { throw error }
+            let refreshedToken = try await tokenProvider.forceRefreshAccessToken()
+            guard runState.isCurrent(generation) else { return }
+            try await client.authenticate(email: email, accessToken: refreshedToken)
         }
     }
 
-    private func backOff(_ backoff: inout TimeInterval, error: String) async -> Bool {
-        notifyStatus(.reconnecting, error: error)
-        client?.disconnect()
-        client = nil
-        try? await Task.sleep(nanoseconds: UInt64(backoff * 1_000_000_000))
-        backoff = min(backoff * 2, 60)
-        return true
-    }
+    private func idleLoop(client: IMAPClient, generation: Int) async throws {
+        try await fetchAndNotify(client: client, generation: generation)
 
-    private func idleLoop(client: IMAPClient) async throws {
-        // Catch up on anything that arrived before this connection settled.
-        try await fetchAndNotify(client: client)
-
-        while !Task.isCancelled {
-            let event = try await client.idle(timeout: idleTimeout)
+        while !Task.isCancelled, runState.isCurrent(generation) {
+            let timeout = idleTimeoutProvider()
+            let event = try await client.idle(timeout: timeout)
+            guard runState.isCurrent(generation) else { return }
             switch event {
             case .timedOut, .expunged, .mailboxChanged:
-                continue // re-arm IDLE
+                continue
             case .newMessages:
-                try await fetchAndNotify(client: client)
+                try await fetchAndNotify(client: client, generation: generation)
             }
         }
     }
 
-    private func fetchAndNotify(client: IMAPClient) async throws {
-        let from = lastSeenUID + 1
-        let headers = try await client.fetchHeaders(fromUID: from)
-        let fresh = headers.filter { $0.uid > lastSeenUID }.sorted { $0.uid < $1.uid }
+    private func fetchAndNotify(client: IMAPClient, generation: Int) async throws {
+        let currentLastSeen = lastSeenUID
+        let headers = try await client.fetchHeaders(fromUID: currentLastSeen + 1)
+        guard runState.isCurrent(generation) else { return }
+
+        let fresh = headers.filter { $0.uid > currentLastSeen }.sorted { $0.uid < $1.uid }
+        let currentAccount = account
         for header in fresh {
-            let result = await NotificationManager.shared.notify(header, account: account)
-            delegate?.monitor(account.id, didNotify: header, result: result)
+            guard runState.isCurrent(generation) else { return }
+            let result = await NotificationManager.shared.notify(header, account: currentAccount)
+            guard runState.isCurrent(generation) else { return }
+            delegate?.monitor(currentAccount.id, didNotify: header, result: result)
             lastSeenUID = max(lastSeenUID, header.uid)
         }
     }
+}
 
-    // MARK: - Tokens
-
-    private func validAccessToken() async throws -> String {
-        guard let tokens = try store.loadTokens(), let refresh = tokens.refreshToken else {
-            throw OAuthClient.OAuthError.noRefreshToken
+private extension MailMonitor {
+    func handleRunError(_ error: Error, generation: Int, backoffCap: inout TimeInterval) async -> Bool {
+        if let tokenError = error as? TokenStore.TokenStoreError {
+            return handleTokenStoreError(tokenError, generation: generation)
         }
-        if tokens.isAccessTokenValid, !tokens.accessToken.isEmpty {
-            return tokens.accessToken
+        if let keychainError = error as? Keychain.KeychainError {
+            Log.error("Keychain error: \(keychainError.localizedDescription)")
+            runState.disconnectActiveClient(for: generation)
+            notifyStatus(.error, error: keychainError.localizedDescription, generation: generation)
+            return false
         }
-        let refreshed = try await oauth.refresh(refreshToken: refresh)
-        try store.save(tokens: refreshed)
-        return refreshed.accessToken
+        if let oauthError = error as? OAuthClient.OAuthError {
+            return await handleOAuthError(oauthError, generation: generation, backoffCap: &backoffCap)
+        }
+        if case .authFailed = error as? IMAPClient.IMAPError {
+            Log.error("IMAP authentication rejected after token refresh: \(error.localizedDescription)")
+            runState.disconnectActiveClient(for: generation)
+            notifyStatus(.reauthRequired, error: error.localizedDescription, generation: generation)
+            return false
+        }
+        if Task.isCancelled || !runState.isCurrent(generation) {
+            return false
+        }
+        Log.error("Connection dropped: \(error.localizedDescription)")
+        return await backOff(generation: generation, backoffCap: &backoffCap, error: error.localizedDescription)
     }
 
-    // MARK: - Checkpoint / gap fill
-
-    private var lastSeenUID: Int {
-        get { checkpoint.lastSeenUID }
-        set { checkpoint.lastSeenUID = newValue }
+    func handleTokenStoreError(_ error: TokenStore.TokenStoreError, generation: Int) -> Bool {
+        runState.disconnectActiveClient(for: generation)
+        switch error {
+        case .decodingFailed, .missingRefreshToken:
+            Log.error("Saved session unusable: \(error.localizedDescription)")
+            notifyStatus(.reauthRequired, error: error.localizedDescription, generation: generation)
+        case .encodingFailed:
+            Log.error("Failed to persist session: \(error.localizedDescription)")
+            notifyStatus(.error, error: error.localizedDescription, generation: generation)
+        }
+        return false
     }
 
-    private var storedUIDValidity: Int {
-        get { checkpoint.storedUIDValidity }
-        set { checkpoint.storedUIDValidity = newValue }
+    func handleOAuthError(
+        _ error: OAuthClient.OAuthError,
+        generation: Int,
+        backoffCap: inout TimeInterval
+    ) async -> Bool {
+        switch error {
+        case .refreshFailed, .noRefreshToken:
+            Log.error("Token revoked: \(error.localizedDescription)")
+            runState.disconnectActiveClient(for: generation)
+            notifyStatus(.reauthRequired, error: error.localizedDescription, generation: generation)
+            return false
+        case .refreshUnavailable:
+            if Task.isCancelled || !runState.isCurrent(generation) { return false }
+            Log.error("Token refresh deferred: \(error.localizedDescription)")
+            return await backOff(generation: generation, backoffCap: &backoffCap, error: error.localizedDescription)
+        default:
+            runState.disconnectActiveClient(for: generation)
+            notifyStatus(.reauthRequired, error: error.localizedDescription, generation: generation)
+            return false
+        }
     }
 
-    /// Decides whether to gap-fill, rebaseline, or start clean using the
-    /// `(UIDVALIDITY, lastSeenUID)` checkpoint.
-    private func reconcileCheckpoint(mailbox: MailboxState, client _: IMAPClient, email _: String) async throws {
+    func backOff(generation: Int, backoffCap: inout TimeInterval, error: String) async -> Bool {
+        notifyStatus(.reconnecting, error: error, generation: generation)
+        runState.disconnectActiveClient(for: generation)
+        let delay = backoffDelayProvider(backoffCap)
+        backoffCap = min(backoffCap * 2, Self.maxBackoffSeconds)
+        try? await Task.sleep(nanoseconds: UInt64(max(delay, 0) * 1_000_000_000))
+        return !Task.isCancelled && runState.isCurrent(generation)
+    }
+
+    var lastSeenUID: Int {
+        get { stateLock.withLock { checkpoint.lastSeenUID } }
+        set { stateLock.withLock { checkpoint.lastSeenUID = newValue } }
+    }
+
+    var storedUIDValidity: Int {
+        get { stateLock.withLock { checkpoint.storedUIDValidity } }
+        set { stateLock.withLock { checkpoint.storedUIDValidity = newValue } }
+    }
+
+    func reconcileCheckpoint(mailbox: MailboxState) {
         let baselineUID = max(mailbox.uidNext - 1, 0)
         if storedUIDValidity == 0 {
-            // First run: baseline to the current top so we do not notify the backlog.
             storedUIDValidity = mailbox.uidValidity
             lastSeenUID = baselineUID
         } else if storedUIDValidity != mailbox.uidValidity {
-            // UIDVALIDITY changed: the old UIDs are meaningless. Rebaseline silently.
             Log.info("UIDVALIDITY changed; rebaselining without notifying backlog.")
             storedUIDValidity = mailbox.uidValidity
             lastSeenUID = baselineUID
         }
-        // Otherwise keep the checkpoint; idleLoop's initial fetch fills the gap.
     }
 
-    // MARK: - Helpers
-
-    private func notifyStatus(_ status: MonitorStatus, error: String? = nil) {
+    func notifyStatus(_ status: MonitorStatus, error: String? = nil) {
         delegate?.monitor(account.id, didChangeStatus: status, error: error)
+    }
+
+    func notifyStatus(_ status: MonitorStatus, error: String? = nil, generation: Int) {
+        guard runState.isCurrent(generation) else { return }
+        notifyStatus(status, error: error)
     }
 }
