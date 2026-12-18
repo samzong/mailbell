@@ -19,7 +19,7 @@ This is a SwiftPM macOS 13+ executable app:
 - App entry and menu/settings UI: `Sources/Mailbell/App/`
 - OAuth, loopback redirect, token persistence: `Sources/Mailbell/Auth/`
 - IMAP models/client/connection/parsing: `Sources/Mailbell/IMAP/`
-- Connection state machine: `Sources/Mailbell/Service/MailMonitor.swift`
+- Connection state machine: `Sources/Mailbell/Service/MailMonitor.swift`, `MailMonitor+InboxCount.swift`
 - Native notifications: `Sources/Mailbell/Notify/`
 - Packaging metadata: `Resources/Info.plist`
 
@@ -59,7 +59,7 @@ Preserve the reconnect model in `MailMonitor`:
 ## UI Rules
 
 - The app is accessory-style and should stay out of the Dock by default.
-- Keep settings small: OAuth client configuration, account status, start at login, sign in/disconnect.
+- Keep settings small: OAuth client configuration, account status, menu bar counter, mute notifications, start at login, sign in/disconnect.
 - Native notifications need a real app bundle identifier. `make run` is useful for development, but notification verification requires a bundled app via `make install` or the packaging script.
 
 ## Build And Verification

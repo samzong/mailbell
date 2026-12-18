@@ -74,10 +74,12 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
 
     var webmailOpenHandler: (@MainActor (UUID?, URL) async -> Void)?
 
-    private let notificationCenter = UNUserNotificationCenter.current()
+    private var notificationCenter: UNUserNotificationCenter? {
+        isBundled ? UNUserNotificationCenter.current() : nil
+    }
 
     private var isBundled: Bool {
-        Bundle.main.bundleIdentifier != nil
+        Bundle.main.bundleURL.pathExtension == "app" && Bundle.main.bundleIdentifier != nil
     }
 
     nonisolated static func webmailURL(for header: MessageHeader, account: MailAccount) -> URL {
@@ -86,13 +88,13 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
 
     override private init() {
         super.init()
-        if isBundled {
+        if let notificationCenter {
             notificationCenter.delegate = self
         }
     }
 
     func authorizationState() async -> NotificationAuthorizationState {
-        guard isBundled else { return .unbundled }
+        guard let notificationCenter else { return .unbundled }
         let settings = await notificationCenter.notificationSettings()
         return NotificationAuthorizationState(
             isBundled: true,
@@ -104,7 +106,7 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     }
 
     func requestAuthorization() async -> NotificationAuthorizationState {
-        guard isBundled else {
+        guard let notificationCenter else {
             Log.info("Notifications unavailable (no app bundle); run the packaged .app for native notifications.")
             return .unbundled
         }
@@ -157,6 +159,9 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     }
 
     private func add(_ request: UNNotificationRequest) async -> NotificationPostResult {
+        guard let notificationCenter else {
+            return .unavailable("Notifications unavailable outside app bundle.")
+        }
         do {
             try await notificationCenter.add(request)
             return .posted

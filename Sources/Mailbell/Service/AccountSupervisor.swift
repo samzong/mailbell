@@ -33,12 +33,16 @@ final class AccountSupervisor {
 
     private let configProvider: () -> OAuthConfig?
     private let accountStore: AccountStore
+    private let userDefaults: UserDefaults
     var accounts: [MailAccount]
     var monitors: [UUID: MailMonitor] = [:]
     private var statuses: [UUID: MonitorStatus] = [:]
+    private var inboxCounts: [UUID: Int] = [:]
     private var connectionErrors: [UUID: String] = [:]
     private var notificationErrors: [UUID: String] = [:]
     private var webmailOpenErrors: [UUID: String] = [:]
+    private var badgeMode: MenuBarBadgeMode
+    private var muteNotifications: Bool
     private var isAuthenticating = false
 
     let pathMonitor = NWPathMonitor()
@@ -47,9 +51,18 @@ final class AccountSupervisor {
     let workspaceObservers = WorkspaceObserverBox()
     var reconnectAllTask: Task<Void, Never>?
 
-    init(configProvider: @escaping () -> OAuthConfig? = OAuthConfig.load, accountStore: AccountStore = AccountStore()) {
+    init(
+        configProvider: @escaping () -> OAuthConfig? = OAuthConfig.load,
+        accountStore: AccountStore = AccountStore(),
+        userDefaults: UserDefaults = .standard,
+        badgeMode: MenuBarBadgeMode = .off,
+        muteNotifications: Bool = false
+    ) {
         self.configProvider = configProvider
         self.accountStore = accountStore
+        self.userDefaults = userDefaults
+        self.badgeMode = badgeMode
+        self.muteNotifications = muteNotifications
         accounts = accountStore.loadAccounts()
         setupNetworkMonitoring()
         setupSleepWakeObservers()
@@ -69,7 +82,8 @@ final class AccountSupervisor {
                     account: account,
                     status: statuses[account.id] ?? initialStatus(for: account),
                     lastError: connectionErrors[account.id] ?? notificationErrors[account.id],
-                    webmailOpenError: webmailOpenErrors[account.id]
+                    webmailOpenError: webmailOpenErrors[account.id],
+                    inboxCount: inboxCounts[account.id]
                 )
             }
             .sorted { left, right in
@@ -141,6 +155,7 @@ final class AccountSupervisor {
         } else {
             monitors[accountID]?.stop()
             statuses[accountID] = .signedOut
+            inboxCounts[accountID] = nil
             connectionErrors[accountID] = nil
             notificationErrors[accountID] = nil
             webmailOpenErrors[accountID] = nil
@@ -159,7 +174,6 @@ final class AccountSupervisor {
             return
         }
         if hasSession {
-            monitor.forceReconnect()
             monitor.start()
         } else {
             statuses[accountID] = .reauthRequired
@@ -171,10 +185,11 @@ final class AccountSupervisor {
         monitors[accountID]?.stop(clearSession: true)
         monitors[accountID] = nil
         statuses[accountID] = nil
+        inboxCounts[accountID] = nil
         connectionErrors[accountID] = nil
         notificationErrors[accountID] = nil
         webmailOpenErrors[accountID] = nil
-        CheckpointStore(accountID: accountID).reset()
+        CheckpointStore(accountID: accountID, userDefaults: userDefaults).reset()
         TokenStore(accountID: accountID).clear()
         accounts = accountStore.remove(accountID: accountID)
         publish()
@@ -220,7 +235,6 @@ final class AccountSupervisor {
             return
         }
         guard hasSession else { return }
-        monitor.forceReconnect()
         monitor.start()
     }
 
@@ -245,7 +259,13 @@ final class AccountSupervisor {
             connectionErrors[account.id] = SupervisorError.missingOAuthCredentials.localizedDescription
             return nil
         }
-        let monitor = MailMonitor(account: account, config: config)
+        let monitor = MailMonitor(
+            account: account,
+            config: config,
+            userDefaults: userDefaults,
+            badgeMode: badgeMode,
+            muteNotifications: muteNotifications
+        )
         monitor.delegate = self
         monitors[account.id] = monitor
         statuses[account.id] = initialStatus(for: account)
@@ -263,6 +283,31 @@ final class AccountSupervisor {
 }
 
 extension AccountSupervisor {
+    func updatePreferences(badgeMode: MenuBarBadgeMode, muteNotifications: Bool) {
+        guard self.badgeMode != badgeMode || self.muteNotifications != muteNotifications else { return }
+        let modeChanged = self.badgeMode != badgeMode
+        let unmuted = self.muteNotifications && !muteNotifications
+        self.badgeMode = badgeMode
+        self.muteNotifications = muteNotifications
+        if modeChanged {
+            inboxCounts.removeAll()
+        }
+        for monitor in monitors.values {
+            monitor.updatePreferences(badgeMode: badgeMode, muteNotifications: muteNotifications)
+        }
+        if unmuted {
+            for account in accounts where monitors[account.id] == nil {
+                var checkpoint = CheckpointStore(accountID: account.id, userDefaults: userDefaults)
+                checkpoint.mutedUntil = Date()
+            }
+        }
+        // Unmuting fetches now, so the muted period does not stay open until new mail.
+        if unmuted || (modeChanged && badgeMode != .off) {
+            scheduleReconnectAll(debounceNanoseconds: 0)
+        }
+        publish()
+    }
+
     func updateWebmailPreference(accountID: UUID, preference: WebmailOpenPreference?) {
         guard var account = accounts.first(where: { $0.id == accountID }) else { return }
         guard account.webmailOpenPreference != preference else { return }
@@ -301,6 +346,9 @@ extension AccountSupervisor: MailMonitorDelegate {
     nonisolated func monitor(_ accountID: UUID, didChangeStatus status: MonitorStatus, error: String?) {
         Task { @MainActor [weak self] in
             self?.statuses[accountID] = status
+            if status == .reauthRequired || status == .error {
+                self?.inboxCounts[accountID] = nil
+            }
             if let error {
                 self?.connectionErrors[accountID] = error
             } else if status.clearsLastError {
@@ -318,6 +366,18 @@ extension AccountSupervisor: MailMonitorDelegate {
                 self?.notificationErrors[accountID] = nil
             }
             self?.publish()
+        }
+    }
+
+    nonisolated func monitor(_ accountID: UUID, didUpdateInboxCount count: Int?, mode: MenuBarBadgeMode) {
+        Task { @MainActor [weak self] in
+            // A count queued before a mode switch must not outlive it.
+            guard let self, mode == self.badgeMode else { return }
+            let isEnabled = self.accounts.contains { $0.id == accountID && $0.isEnabled }
+            let newCount = isEnabled ? count : nil
+            guard self.inboxCounts[accountID] != newCount else { return }
+            self.inboxCounts[accountID] = newCount
+            self.publish()
         }
     }
 }

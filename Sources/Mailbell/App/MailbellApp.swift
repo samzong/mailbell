@@ -10,7 +10,13 @@ struct MailbellApp: App {
         MenuBarExtra {
             MenuContent(appState: appState)
         } label: {
-            Image(systemName: appState.status.systemImage)
+            HStack(spacing: 4) {
+                Image(systemName: appState.status.systemImage)
+                if let badgeText = appState.menuBarBadgeText {
+                    Text(badgeText)
+                        .monospacedDigit()
+                }
+            }
         }
 
         Settings {
@@ -37,11 +43,27 @@ struct MenuContent: View {
         } else {
             Text(Self.accountSummary(for: appState.accounts))
         }
+        if appState.muteNotifications {
+            Text("Notifications muted")
+        }
 
         Divider()
 
         if appState.accounts.isEmpty {
             Button("Add Google Account") { appState.addGoogleAccount() }
+        } else {
+            ForEach(appState.accounts) { state in
+                Button {
+                    appState.openGmail(accountID: state.account.id)
+                } label: {
+                    Label(Self.accountRowTitle(for: state), systemImage: state.status.systemImage)
+                }
+            }
+
+            Divider()
+
+            Button("Refresh Now") { appState.reconnectAll() }
+                .disabled(!appState.accounts.contains(where: \.account.isEnabled))
         }
 
         Divider()
@@ -53,6 +75,13 @@ struct MenuContent: View {
         }
 
         Button("Quit Mailbell") { appState.quit() }
+    }
+
+    static func accountRowTitle(for state: AccountRuntimeState) -> String {
+        let email = state.account.email
+        guard state.account.isEnabled else { return "\(email) · Disabled" }
+        let title = state.visibleInboxCount.map { "\(email) (\($0))" } ?? email
+        return state.status == .connected ? title : "\(title) · \(state.status.menuLabel)"
     }
 
     static func bringSettingsWindowToFront() {
@@ -83,12 +112,12 @@ struct MenuContent: View {
 
         let connected = enabled.filter { $0.status == .connected }.count
         if connected == enabled.count {
-            return "\(connected) accounts connected"
+            return connected == 1 ? "1 account connected" : "\(connected) accounts connected"
         }
         if connected > 0 {
             return "\(connected) of \(enabled.count) connected"
         }
-        return "\(enabled.count) accounts enabled"
+        return enabled.count == 1 ? "1 account enabled" : "\(enabled.count) accounts enabled"
     }
 }
 
@@ -140,11 +169,36 @@ struct SettingsView: View {
     }
 
     private var behaviorPanel: some View {
-        settingsPanel("Behavior") {
-            Toggle("Start at login", isOn: $launchAtLogin)
-                .onChange(of: launchAtLogin) { newValue in
-                    LoginItem.set(newValue)
+        VStack(alignment: .leading, spacing: 16) {
+            settingsPanel("Menu bar counter") {
+                Picker("Counter mode", selection: $appState.badgeMode) {
+                    ForEach(MenuBarBadgeMode.allCases) { mode in
+                        Text(mode.displayName).tag(mode)
+                    }
                 }
+                .pickerStyle(.menu)
+
+                Text("Shows the summed count across enabled accounts beside the menu bar icon, hidden at 0.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            settingsPanel("Behavior") {
+                Toggle("Mute desktop notifications", isOn: $appState.muteNotifications)
+                Text(
+                    "Keep the menu bar counter updating without notification banners. Mail that arrives " +
+                    "while muted, or is still waiting when you mute, is not notified later."
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+                Divider()
+
+                Toggle("Start at login", isOn: $launchAtLogin)
+                    .onChange(of: launchAtLogin) { newValue in
+                        LoginItem.set(newValue)
+                    }
+            }
         }
     }
 

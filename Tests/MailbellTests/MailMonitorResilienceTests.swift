@@ -286,13 +286,27 @@ final class HoldingScriptedConnection: IMAPClientTransport, @unchecked Sendable 
     private var _sentLines: [String] = []
     private var pendingRead: CheckedContinuation<String, Error>?
     private var cancelled = false
+    private let onSend: (@Sendable (String) -> Void)?
 
-    init(lines: [String]) {
+    init(lines: [String], onSend: (@Sendable (String) -> Void)? = nil) {
         self.lines = lines
+        self.onSend = onSend
     }
 
     var sentLines: [String] {
         lock.withLock { _sentLines }
+    }
+
+    func pushLine(_ line: String) {
+        let cont: CheckedContinuation<String, Error>? = lock.withLock {
+            if let pending = pendingRead {
+                pendingRead = nil
+                return pending
+            }
+            lines.append(line)
+            return nil
+        }
+        cont?.resume(returning: line)
     }
 
     func connect() async throws {}
@@ -309,6 +323,7 @@ final class HoldingScriptedConnection: IMAPClientTransport, @unchecked Sendable 
 
     func send(_ line: String) async throws {
         lock.withLock { _sentLines.append(line) }
+        onSend?(line)
     }
 
     func sendRaw(_ text: String) async throws {
@@ -320,14 +335,13 @@ final class HoldingScriptedConnection: IMAPClientTransport, @unchecked Sendable 
             return line
         }
         return try await withCheckedThrowingContinuation { cont in
-            let shouldFail: Bool = lock.withLock {
-                if cancelled { return true }
+            let ready: Result<String, Error>? = lock.withLock {
+                if !lines.isEmpty { return .success(lines.removeFirst()) }
+                if cancelled { return .failure(IMAPConnection.ConnectionError.closed) }
                 pendingRead = cont
-                return false
+                return nil
             }
-            if shouldFail {
-                cont.resume(throwing: IMAPConnection.ConnectionError.closed)
-            }
+            if let ready { cont.resume(with: ready) }
         }
     }
 

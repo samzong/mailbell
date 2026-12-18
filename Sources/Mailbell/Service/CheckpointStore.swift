@@ -7,12 +7,14 @@ struct CheckpointStore {
     private let userDefaults: UserDefaults
     private let uidValidityKey: String
     private let lastUIDKey: String
+    private let mutedUntilKey: String
 
     init(accountID: UUID, mailbox: String = "INBOX", userDefaults: UserDefaults = .standard) {
         self.userDefaults = userDefaults
         let namespace = "mailbell.account.\(accountID.uuidString).mailbox.\(mailbox)"
         uidValidityKey = "\(namespace).uidValidity"
         lastUIDKey = "\(namespace).lastSeenUID"
+        mutedUntilKey = "\(namespace).mutedUntil"
     }
 
     var lastSeenUID: Int {
@@ -25,7 +27,15 @@ struct CheckpointStore {
         set { userDefaults.set(newValue, forKey: uidValidityKey) }
     }
 
+    /// When notifications were last unmuted, until gap-fill has passed the mail
+    /// received before then. Persisted so a relaunch still skips that mail.
+    var mutedUntil: Date? {
+        get { userDefaults.object(forKey: mutedUntilKey) as? Date }
+        set { userDefaults.set(newValue, forKey: mutedUntilKey) }
+    }
+
     func reset() {
+        userDefaults.removeObject(forKey: mutedUntilKey)
         userDefaults.removeObject(forKey: uidValidityKey)
         userDefaults.removeObject(forKey: lastUIDKey)
     }

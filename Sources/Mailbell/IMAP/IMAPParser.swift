@@ -20,8 +20,23 @@ enum IMAPParser {
             from: MIMEHeaderDecoder.decode(fields["from"] ?? "Unknown sender"),
             subject: MIMEHeaderDecoder.decode(fields["subject"] ?? "(no subject)"),
             date: fields["date"] ?? "",
-            gmThreadId: thrid
+            gmThreadId: thrid,
+            receivedAt: parseInternalDate(attributes)
         )
+    }
+
+    private static let internalDateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "d-MMM-yyyy HH:mm:ss Z"
+        return formatter
+    }()
+
+    /// Parses `INTERNALDATE " 7-Dec-2026 09:30:00 +0000"` (RFC 3501 `date-time`).
+    static func parseInternalDate(_ line: String) -> Date? {
+        guard let range = line.range(of: "INTERNALDATE \"") else { return nil }
+        let value = line[range.upperBound...].prefix { $0 != "\"" }
+        return internalDateFormatter.date(from: value.trimmingCharacters(in: .whitespaces))
     }
 
     static func parseUntagged(_ line: String, suffix: String) -> Int? {
@@ -41,6 +56,12 @@ enum IMAPParser {
         let parts = line.dropFirst(2).split(separator: " ")
         guard let command = parts.first, command.uppercased() == "SEARCH" else { return nil }
         return parts.dropFirst().compactMap { Int($0) }
+    }
+
+    /// Parses `* ESEARCH (TAG "A0001") UID COUNT 42` (RFC 4731).
+    static func parseSearchCount(_ line: String) -> Int? {
+        guard line.hasPrefix("* ESEARCH ") else { return nil }
+        return parseNumber(in: line, key: "COUNT")
     }
 
     static func parseBracket(_ line: String, key: String) -> Int? {

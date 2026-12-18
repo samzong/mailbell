@@ -58,15 +58,6 @@ final class MonitorRunState: @unchecked Sendable {
         }
     }
 
-    func disconnectActiveClient() {
-        let active: IMAPClient? = lock.withLock {
-            let current = client
-            client = nil
-            return current
-        }
-        active?.disconnect()
-    }
-
     func disconnectActiveClient(for expectedGeneration: Int) {
         let active: IMAPClient? = lock.withLock {
             guard generation == expectedGeneration else { return nil }
