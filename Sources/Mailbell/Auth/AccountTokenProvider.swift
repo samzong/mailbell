@@ -5,9 +5,14 @@ import Foundation
 actor AccountTokenProvider {
     typealias RefreshOperation = @Sendable (String) async throws -> GoogleTokens
 
+    private struct InFlightRefresh {
+        let expectedSession: GoogleTokens
+        let task: Task<String, Error>
+    }
+
     private let store: TokenStore
     private let refreshOperation: RefreshOperation
-    private var inFlightRefresh: Task<String, Error>?
+    private var inFlightRefresh: InFlightRefresh?
 
     init(
         accountID: UUID,
@@ -45,7 +50,7 @@ actor AccountTokenProvider {
         if tokens.isAccessTokenValid, !tokens.accessToken.isEmpty {
             return tokens.accessToken
         }
-        return try await coalescedRefresh(refreshToken: refreshToken)
+        return try await coalescedRefresh(expectedSession: tokens, refreshToken: refreshToken)
     }
 
     /// Forces a fresh token refresh even if the cached token appears unexpired
@@ -56,22 +61,31 @@ actor AccountTokenProvider {
               !refreshToken.isEmpty else {
             throw OAuthClient.OAuthError.noRefreshToken
         }
-        return try await coalescedRefresh(refreshToken: refreshToken)
+        return try await coalescedRefresh(expectedSession: tokens, refreshToken: refreshToken)
     }
 
-    private func coalescedRefresh(refreshToken: String) async throws -> String {
+    private func coalescedRefresh(expectedSession: GoogleTokens, refreshToken: String) async throws -> String {
         let task: Task<String, Error>
-        if let existing = inFlightRefresh {
-            task = existing
+        if let existing = inFlightRefresh, existing.expectedSession == expectedSession {
+            task = existing.task
         } else {
             let store = store
             let refreshOperation = refreshOperation
             let created = Task<String, Error> {
                 let refreshed = try await refreshOperation(refreshToken)
-                try store.save(tokens: refreshed)
-                return refreshed.accessToken
+                switch try store.saveIfSessionMatches(refreshed, matching: expectedSession) {
+                case .saved(let saved):
+                    return saved.accessToken
+                case .sessionRemoved:
+                    throw OAuthClient.OAuthError.noRefreshToken
+                case .sessionReplaced(let current):
+                    if current.isAccessTokenValid, !current.accessToken.isEmpty {
+                        return current.accessToken
+                    }
+                    throw OAuthClient.OAuthError.refreshUnavailable("Account session changed during refresh.")
+                }
             }
-            inFlightRefresh = created
+            inFlightRefresh = InFlightRefresh(expectedSession: expectedSession, task: created)
             task = created
         }
 
@@ -79,13 +93,13 @@ actor AccountTokenProvider {
         // so other coalesced callers and Keychain persistence still complete.
         do {
             let accessToken = try await task.value
-            if inFlightRefresh == task {
+            if inFlightRefresh?.task == task {
                 inFlightRefresh = nil
             }
             try Task.checkCancellation()
             return accessToken
         } catch {
-            if inFlightRefresh == task {
+            if inFlightRefresh?.task == task {
                 inFlightRefresh = nil
             }
             throw error

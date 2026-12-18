@@ -1,7 +1,7 @@
 import Foundation
 
 /// OAuth token material returned by Google's token endpoint.
-struct GoogleTokens: Codable {
+struct GoogleTokens: Codable, Equatable, Sendable {
     var accessToken: String
     var refreshToken: String?
     var expiresAt: Date

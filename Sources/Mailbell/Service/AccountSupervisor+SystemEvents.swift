@@ -20,8 +20,10 @@ struct NetworkPathFingerprint: Equatable, Sendable {
         isConstrained: Bool = false
     ) {
         self.isSatisfied = isSatisfied
-        self.interfaces = interfaces.sorted()
-        self.gateways = gateways.sorted()
+        // Preserve Apple's preference ordering from `NWPath.availableInterfaces`
+        // and `NWPath.gateways` so Wi-Fi <-> Ethernet priority changes trigger reconnects.
+        self.interfaces = interfaces
+        self.gateways = gateways
         self.isExpensive = isExpensive
         self.isConstrained = isConstrained
     }

@@ -102,6 +102,94 @@ final class AccountTokenProviderTests: XCTestCase {
         XCTAssertEqual(token, "forced-fresh")
         XCTAssertEqual(try store.loadTokens()?.accessToken, "forced-fresh")
     }
+
+    func testInFlightRefreshDoesNotRestoreCredentialsAfterClear() async throws {
+        let backend = TestMemoryKeychain()
+        let accountID = UUID()
+        let store = TokenStore(accountID: accountID, keychain: backend.client)
+        try store.save(tokens: GoogleTokens(
+            accessToken: "expired-access",
+            refreshToken: "old-refresh",
+            expiresAt: .distantPast
+        ))
+
+        let gate = AsyncGate()
+        let provider = AccountTokenProvider(
+            accountID: accountID,
+            providerID: .gmail,
+            config: OAuthConfig(clientID: "cid", clientSecret: nil),
+            tokenStore: store,
+            refreshOperation: { refreshToken in
+                await gate.wait()
+                return GoogleTokens(
+                    accessToken: "stale-refreshed-access",
+                    refreshToken: refreshToken,
+                    expiresAt: Date().addingTimeInterval(3600)
+                )
+            }
+        )
+
+        let refreshTask = Task { try await provider.validAccessToken() }
+        await gate.waitUntilEntered()
+
+        // Simulate removing the account while refresh is in flight.
+        provider.clear()
+        await gate.release()
+
+        do {
+            _ = try await refreshTask.value
+            XCTFail("Expected noRefreshToken after session removal")
+        } catch let error as OAuthClient.OAuthError {
+            XCTAssertEqual(error, .noRefreshToken)
+        }
+        XCTAssertFalse(try store.hasStoredSession(), "In-flight refresh must not restore removed credentials")
+    }
+
+    func testInFlightRefreshDoesNotOverwriteNewSignInSession() async throws {
+        let backend = TestMemoryKeychain()
+        let accountID = UUID()
+        let store = TokenStore(accountID: accountID, keychain: backend.client)
+        try store.save(tokens: GoogleTokens(
+            accessToken: "expired-access",
+            refreshToken: "old-refresh",
+            expiresAt: .distantPast
+        ))
+
+        let gate = AsyncGate()
+        let provider = AccountTokenProvider(
+            accountID: accountID,
+            providerID: .gmail,
+            config: OAuthConfig(clientID: "cid", clientSecret: nil),
+            tokenStore: store,
+            refreshOperation: { refreshToken in
+                await gate.wait()
+                return GoogleTokens(
+                    accessToken: "stale-refreshed-access",
+                    refreshToken: refreshToken,
+                    expiresAt: Date().addingTimeInterval(3600)
+                )
+            }
+        )
+
+        let refreshTask = Task { try await provider.validAccessToken() }
+        await gate.waitUntilEntered()
+
+        // Simulate user completing a fresh sign-in while the older refresh is in flight.
+        let newSignIn = GoogleTokens(
+            accessToken: "new-signin-access",
+            refreshToken: "new-signin-refresh",
+            expiresAt: Date().addingTimeInterval(3600)
+        )
+        try store.save(tokens: newSignIn)
+        await gate.release()
+
+        let returnedToken = try await refreshTask.value
+        XCTAssertEqual(returnedToken, "new-signin-access")
+
+        let persisted = try store.loadTokens()
+        XCTAssertEqual(persisted?.accessToken, "new-signin-access")
+        XCTAssertEqual(persisted?.refreshToken, "new-signin-refresh")
+    }
 }
 
 final class AtomicCounter: @unchecked Sendable {

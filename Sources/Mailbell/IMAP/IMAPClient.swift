@@ -14,6 +14,7 @@ protocol IMAPClientTransport: Sendable {
 final class IMAPClient {
     enum IMAPError: Error, LocalizedError, Equatable {
         case authFailed(String)
+        case authUnavailable(String)
         case selectFailed(String)
         case unexpected(String)
         case timedOut
@@ -21,6 +22,7 @@ final class IMAPClient {
         var errorDescription: String? {
             switch self {
             case .authFailed(let detail): return "IMAP authentication failed: \(detail)"
+            case .authUnavailable(let detail): return "IMAP authentication temporarily unavailable: \(detail)"
             case .selectFailed(let detail): return "IMAP SELECT failed: \(detail)"
             case .unexpected(let detail): return "Unexpected IMAP response: \(detail)"
             case .timedOut: return "IMAP server did not respond in time."
@@ -90,16 +92,22 @@ final class IMAPClient {
             let tag = nextTag()
             try await connection.send("\(tag) AUTHENTICATE XOAUTH2 \(encoded)")
 
+            var sawSASLErrorChallenge = false
             while true {
                 let line = try await connection.readLine()
                 watchdog.touch()
                 if line.hasPrefix("+ ") {
+                    sawSASLErrorChallenge = true
                     try await connection.send("")
                     continue
                 }
                 if line.hasPrefix("\(tag) OK") { return }
                 if line.hasPrefix("\(tag) NO") || line.hasPrefix("\(tag) BAD") {
-                    throw IMAPError.authFailed(line)
+                    throw Self.classifyAuthFailure(
+                        tag: tag,
+                        line: line,
+                        sawSASLErrorChallenge: sawSASLErrorChallenge
+                    )
                 }
             }
         }
@@ -297,5 +305,50 @@ final class IMAPClient {
             }
             throw error
         }
+    }
+}
+
+extension IMAPClient {
+    static func classifyAuthFailure(
+        tag: String,
+        line: String,
+        sawSASLErrorChallenge: Bool
+    ) -> IMAPError {
+        if let code = parseResponseCode(after: "\(tag) NO", in: line) {
+            if credentialFailureCodes.contains(code) {
+                return .authFailed(line)
+            }
+            if temporaryAuthFailureCodes.contains(code) {
+                return .authUnavailable(line)
+            }
+        }
+        if line.hasPrefix("\(tag) NO"), sawSASLErrorChallenge {
+            return .authFailed(line)
+        }
+        return .authUnavailable(line)
+    }
+
+    private static let credentialFailureCodes: Set<String> = [
+        "AUTHENTICATIONFAILED",
+        "AUTHORIZATIONFAILED",
+        "EXPIRED"
+    ]
+
+    private static let temporaryAuthFailureCodes: Set<String> = [
+        "UNAVAILABLE",
+        "SERVERBUG",
+        "INUSE",
+        "OVERQUOTA",
+        "LIMIT"
+    ]
+
+    private static func parseResponseCode(after prefix: String, in line: String) -> String? {
+        guard line.hasPrefix(prefix) else { return nil }
+        let rest = line.dropFirst(prefix.count).drop(while: { $0 == " " })
+        guard rest.first == "[" else { return nil }
+        let inside = rest.dropFirst()
+        guard let end = inside.firstIndex(of: "]") else { return nil }
+        let token = inside[..<end].split(separator: " ", maxSplits: 1).first
+        return token.map { String($0).uppercased() }
     }
 }

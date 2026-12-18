@@ -225,7 +225,7 @@ final class MailMonitorResilienceTests: XCTestCase {
     }
 }
 
-private actor AsyncGate {
+actor AsyncGate {
     private var entered = false
     private var released = false
     private var enterWaiters: [CheckedContinuation<Void, Never>] = []
@@ -258,7 +258,7 @@ private actor AsyncGate {
     }
 }
 
-private final class StatusHistoryRecorder: MailMonitorDelegate, @unchecked Sendable {
+final class StatusHistoryRecorder: MailMonitorDelegate, @unchecked Sendable {
     private let lock = NSLock()
     private var recorded: [MonitorStatus] = []
     private let onStatus: (@Sendable (MonitorStatus) -> Void)?
@@ -280,7 +280,7 @@ private final class StatusHistoryRecorder: MailMonitorDelegate, @unchecked Senda
 }
 
 /// Replays `lines`, then holds `readLine()` open until `cancel()` fires (like an active IDLE).
-private final class HoldingScriptedConnection: IMAPClientTransport, @unchecked Sendable {
+final class HoldingScriptedConnection: IMAPClientTransport, @unchecked Sendable {
     private let lock = NSLock()
     private var lines: [String]
     private var _sentLines: [String] = []

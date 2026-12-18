@@ -54,11 +54,26 @@ final class NetworkPathFingerprintTests: XCTestCase {
         XCTAssertTrue(NetworkPathFingerprint.shouldReconnect(previous: homeWifi, current: officeWifi))
     }
 
-    func testIdenticalSatisfiedPathInDifferentOrderDoesNotTriggerReconnect() {
+    func testInterfacePreferenceOrderChangeTriggersReconnect() {
+        let wifiPreferred = NetworkPathFingerprint(
+            isSatisfied: true,
+            interfaces: ["en0:wifi", "en5:wired"],
+            gateways: ["192.168.1.1", "10.0.0.1"]
+        )
+        let ethernetPreferred = NetworkPathFingerprint(
+            isSatisfied: true,
+            interfaces: ["en5:wired", "en0:wifi"],
+            gateways: ["10.0.0.1", "192.168.1.1"]
+        )
+
+        XCTAssertTrue(NetworkPathFingerprint.shouldReconnect(previous: wifiPreferred, current: ethernetPreferred))
+    }
+
+    func testIdenticalSatisfiedPathInSameOrderDoesNotTriggerReconnect() {
         let first = NetworkPathFingerprint(
             isSatisfied: true,
-            interfaces: ["utun4:other", "en0:wifi"],
-            gateways: ["10.0.0.1", "192.168.1.1"]
+            interfaces: ["en0:wifi", "utun4:other"],
+            gateways: ["192.168.1.1", "10.0.0.1"]
         )
         let second = NetworkPathFingerprint(
             isSatisfied: true,

@@ -15,6 +15,7 @@ final class MailMonitor: @unchecked Sendable {
     typealias ClientFactory = @Sendable () -> IMAPClient
     typealias IdleTimeoutProvider = @Sendable () -> TimeInterval
     typealias BackoffDelayProvider = @Sendable (TimeInterval) -> TimeInterval
+    typealias Notifier = @Sendable (MessageHeader, MailAccount) async -> NotificationPostResult
 
     weak var delegate: MailMonitorDelegate?
 
@@ -25,16 +26,19 @@ final class MailMonitor: @unchecked Sendable {
 
     private let stateLock = NSLock()
     private var _account: MailAccount
+    private let userDefaults: UserDefaults
     private var checkpoint: CheckpointStore
     private let tokenProvider: AccountTokenProvider
     private let clientFactory: ClientFactory
     private let idleTimeoutProvider: IdleTimeoutProvider
     private let backoffDelayProvider: BackoffDelayProvider
+    private let notifier: Notifier
     private let runState = MonitorRunState()
 
     init(
         account: MailAccount,
         config: OAuthConfig,
+        userDefaults: UserDefaults = .standard,
         tokenStore: TokenStore? = nil,
         tokenProvider: AccountTokenProvider? = nil,
         clientFactory: @escaping ClientFactory = { IMAPClient() },
@@ -44,10 +48,14 @@ final class MailMonitor: @unchecked Sendable {
         backoffDelayProvider: @escaping BackoffDelayProvider = { cap in
             let clamped = max(cap, 0.5)
             return TimeInterval.random(in: (clamped * 0.5)...clamped)
+        },
+        notifier: @escaping Notifier = { header, account in
+            await NotificationManager.shared.notify(header, account: account)
         }
     ) {
         _account = account
-        checkpoint = CheckpointStore(accountID: account.id)
+        self.userDefaults = userDefaults
+        checkpoint = CheckpointStore(accountID: account.id, userDefaults: userDefaults)
         self.tokenProvider = tokenProvider ?? AccountTokenProvider(
             accountID: account.id,
             providerID: account.providerID,
@@ -57,6 +65,7 @@ final class MailMonitor: @unchecked Sendable {
         self.clientFactory = clientFactory
         self.idleTimeoutProvider = idleTimeoutProvider
         self.backoffDelayProvider = backoffDelayProvider
+        self.notifier = notifier
     }
 
     var account: MailAccount {
@@ -78,7 +87,7 @@ final class MailMonitor: @unchecked Sendable {
     func updateAccount(_ account: MailAccount) {
         stateLock.withLock {
             _account = account
-            checkpoint = CheckpointStore(accountID: account.id)
+            checkpoint = CheckpointStore(accountID: account.id, userDefaults: userDefaults)
         }
     }
 
@@ -178,7 +187,7 @@ final class MailMonitor: @unchecked Sendable {
         reconcileCheckpoint(mailbox: mailbox)
         onConnected()
         notifyStatus(.connected, generation: generation)
-        try await idleLoop(client: client, generation: generation)
+        try await idleLoop(client: client, uidValidity: mailbox.uidValidity, generation: generation)
     }
 
     private func authenticateWithSingleRefresh(
@@ -197,8 +206,8 @@ final class MailMonitor: @unchecked Sendable {
         }
     }
 
-    private func idleLoop(client: IMAPClient, generation: Int) async throws {
-        try await fetchAndNotify(client: client, generation: generation)
+    private func idleLoop(client: IMAPClient, uidValidity: Int, generation: Int) async throws {
+        try await fetchAndNotify(client: client, uidValidity: uidValidity, generation: generation)
 
         while !Task.isCancelled, runState.isCurrent(generation) {
             let timeout = idleTimeoutProvider()
@@ -208,12 +217,12 @@ final class MailMonitor: @unchecked Sendable {
             case .timedOut, .expunged, .mailboxChanged:
                 continue
             case .newMessages:
-                try await fetchAndNotify(client: client, generation: generation)
+                try await fetchAndNotify(client: client, uidValidity: uidValidity, generation: generation)
             }
         }
     }
 
-    private func fetchAndNotify(client: IMAPClient, generation: Int) async throws {
+    private func fetchAndNotify(client: IMAPClient, uidValidity: Int, generation: Int) async throws {
         let currentLastSeen = lastSeenUID
         let headers = try await client.fetchHeaders(fromUID: currentLastSeen + 1)
         guard runState.isCurrent(generation) else { return }
@@ -222,10 +231,16 @@ final class MailMonitor: @unchecked Sendable {
         let currentAccount = account
         for header in fresh {
             guard runState.isCurrent(generation) else { return }
-            let result = await NotificationManager.shared.notify(header, account: currentAccount)
+            guard header.uid > lastSeenUID else { continue }
+            let result = await notifier(header, currentAccount)
+            // Persist successful delivery even if sleep or reconnect retired this run
+            // while `notify` was awaiting, so wake does not re-notify the same UID.
+            if case .posted = result {
+                advanceCheckpoint(to: header.uid, accountID: currentAccount.id, uidValidity: uidValidity)
+            }
             guard runState.isCurrent(generation) else { return }
             delegate?.monitor(currentAccount.id, didNotify: header, result: result)
-            lastSeenUID = max(lastSeenUID, header.uid)
+            advanceCheckpoint(to: header.uid, accountID: currentAccount.id, uidValidity: uidValidity)
         }
     }
 }
@@ -313,13 +328,23 @@ private extension MailMonitor {
 
     func reconcileCheckpoint(mailbox: MailboxState) {
         let baselineUID = max(mailbox.uidNext - 1, 0)
-        if storedUIDValidity == 0 {
-            storedUIDValidity = mailbox.uidValidity
-            lastSeenUID = baselineUID
-        } else if storedUIDValidity != mailbox.uidValidity {
-            Log.info("UIDVALIDITY changed; rebaselining without notifying backlog.")
-            storedUIDValidity = mailbox.uidValidity
-            lastSeenUID = baselineUID
+        stateLock.withLock {
+            if checkpoint.storedUIDValidity == 0 {
+                checkpoint.storedUIDValidity = mailbox.uidValidity
+                checkpoint.lastSeenUID = baselineUID
+            } else if checkpoint.storedUIDValidity != mailbox.uidValidity {
+                Log.info("UIDVALIDITY changed; rebaselining without notifying backlog.")
+                checkpoint.storedUIDValidity = mailbox.uidValidity
+                checkpoint.lastSeenUID = baselineUID
+            }
+        }
+    }
+
+    func advanceCheckpoint(to uid: Int, accountID: UUID, uidValidity: Int) {
+        guard uidValidity > 0 else { return }
+        stateLock.withLock {
+            guard _account.id == accountID, checkpoint.storedUIDValidity == uidValidity else { return }
+            checkpoint.lastSeenUID = max(checkpoint.lastSeenUID, uid)
         }
     }
 
