@@ -3,18 +3,41 @@ import SwiftUI
 struct AccountWebmailSettingsView: View {
     @ObservedObject var appState: AppState
     let accountState: AccountRuntimeState
+    let browsers: [BrowserCandidate]
+    let chromeProfiles: [ChromeProfileCandidate]
 
-    @State private var browsers: [BrowserCandidate] = []
-    @State private var chromeProfiles: [ChromeProfileCandidate] = []
-    @State private var selectedBrowserID = BrowserCandidate.systemDefaultID
-    @State private var selectedChromeProfileDirectory = ""
-    @State private var didLoadBrowsers = false
-    @State private var isSyncingFromAccount = false
+    private var selectedBrowserBinding: Binding<String> {
+        Binding(
+            get: { selectedBrowserCandidate.id },
+            set: { newBrowserID in
+                let preference = Self.preference(
+                    selectingBrowser: newBrowserID,
+                    current: accountState.account.webmailOpenPreference,
+                    browsers: browsers
+                )
+                appState.updateWebmailPreference(accountID: accountState.account.id, preference: preference)
+            }
+        )
+    }
+
+    private var selectedChromeProfileBinding: Binding<String> {
+        Binding(
+            get: { accountState.account.webmailOpenPreference?.chromeProfileDirectory ?? "" },
+            set: { newDirectory in
+                let preference = Self.preference(
+                    selectingChromeProfile: newDirectory,
+                    current: accountState.account.webmailOpenPreference,
+                    browsers: browsers
+                )
+                appState.updateWebmailPreference(accountID: accountState.account.id, preference: preference)
+            }
+        )
+    }
 
     var body: some View {
         Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 8) {
             SettingsFieldRow("Open with") {
-                Picker("Open with", selection: $selectedBrowserID) {
+                Picker("Open with", selection: selectedBrowserBinding) {
                     ForEach(browserOptions) { browser in
                         Text(browserLabel(for: browser)).tag(browser.id)
                     }
@@ -22,14 +45,11 @@ struct AccountWebmailSettingsView: View {
                 .labelsHidden()
                 .pickerStyle(.menu)
                 .frame(width: 260, alignment: .leading)
-                .onChange(of: selectedBrowserID) { _ in
-                    userChangedPreference()
-                }
             }
 
-            if selectedBrowserSupportsChromeProfiles {
+            if selectedBrowserCandidate.supportsChromeProfiles {
                 SettingsFieldRow("Chrome profile") {
-                    Picker("Chrome profile", selection: $selectedChromeProfileDirectory) {
+                    Picker("Chrome profile", selection: selectedChromeProfileBinding) {
                         ForEach(chromeProfileOptions) { option in
                             Text(option.label).tag(option.directory)
                         }
@@ -37,9 +57,6 @@ struct AccountWebmailSettingsView: View {
                     .labelsHidden()
                     .pickerStyle(.menu)
                     .frame(width: 360, alignment: .leading)
-                    .onChange(of: selectedChromeProfileDirectory) { _ in
-                        userChangedPreference()
-                    }
                 }
             }
 
@@ -68,13 +85,6 @@ struct AccountWebmailSettingsView: View {
             }
         }
         .padding(.leading, 34)
-        .task {
-            await loadBrowserDataIfNeeded()
-            syncFromAccount()
-        }
-        .onChange(of: accountState.account.webmailOpenPreference) { _ in
-            syncFromAccount()
-        }
     }
 
     private var browserOptions: [BrowserCandidate] {
@@ -97,10 +107,6 @@ struct AccountWebmailSettingsView: View {
         return selectedBrowserCandidate.id
     }
 
-    private var selectedBrowserSupportsChromeProfiles: Bool {
-        browserOptions.first(where: { $0.id == selectedBrowserID })?.supportsChromeProfiles == true
-    }
-
     private var chromeProfileOptions: [ChromeProfilePickerOption] {
         Self.chromeProfileOptions(
             savedDirectory: accountState.account.webmailOpenPreference?.chromeProfileDirectory,
@@ -120,54 +126,10 @@ struct AccountWebmailSettingsView: View {
            let browser = browserOptions.first(where: { $0.id == browserID }) {
             return "Selected browser is not currently detected: \(browser.displayName)."
         }
-        if selectedBrowserSupportsChromeProfiles, let missingChromeProfileDirectory {
+        if selectedBrowserCandidate.supportsChromeProfiles, let missingChromeProfileDirectory {
             return "Selected Chrome profile is not currently detected: \(missingChromeProfileDirectory)."
         }
         return nil
-    }
-
-    @MainActor
-    private func loadBrowserDataIfNeeded() async {
-        guard !didLoadBrowsers else { return }
-        didLoadBrowsers = true
-        browsers = BrowserRegistry.browsers()
-        chromeProfiles = ChromeProfileStore.loadProfiles()
-    }
-
-    private func syncFromAccount() {
-        isSyncingFromAccount = true
-
-        if selectedBrowserID != selectedBrowserCandidate.id {
-            selectedBrowserID = selectedBrowserCandidate.id
-        }
-
-        let profileDirectory = accountState.account.webmailOpenPreference?.chromeProfileDirectory ?? ""
-        if selectedChromeProfileDirectory != profileDirectory {
-            selectedChromeProfileDirectory = profileDirectory
-        }
-
-        if selectedBrowserCandidate.supportsChromeProfiles, chromeProfiles.isEmpty {
-            chromeProfiles = ChromeProfileStore.loadProfiles()
-        }
-
-        Task { @MainActor in
-            isSyncingFromAccount = false
-        }
-    }
-
-    private func userChangedPreference() {
-        guard !isSyncingFromAccount else { return }
-        persistPreference()
-    }
-
-    private func persistPreference() {
-        let candidate = browserOptions.first(where: { $0.id == selectedBrowserID }) ?? .systemDefault
-        let profile = candidate.supportsChromeProfiles && !selectedChromeProfileDirectory.isEmpty
-            ? selectedChromeProfileDirectory
-            : nil
-        let preference = BrowserRegistry.preference(for: candidate, chromeProfileDirectory: profile)
-        guard preference != accountState.account.webmailOpenPreference else { return }
-        appState.updateWebmailPreference(accountID: accountState.account.id, preference: preference)
     }
 
     private func browserLabel(for browser: BrowserCandidate) -> String {
@@ -175,6 +137,30 @@ struct AccountWebmailSettingsView: View {
             return "\(browser.displayName) (missing)"
         }
         return browser.displayName
+    }
+
+    static func preference(
+        selectingBrowser browserID: String,
+        current: WebmailOpenPreference?,
+        browsers: [BrowserCandidate]
+    ) -> WebmailOpenPreference? {
+        let candidate = BrowserRegistry.browserOptions(matching: current, browsers: browsers)
+            .first(where: { $0.id == browserID }) ?? .systemDefault
+        return BrowserRegistry.preference(
+            for: candidate,
+            chromeProfileDirectory: current?.chromeProfileDirectory
+        )
+    }
+
+    static func preference(
+        selectingChromeProfile directory: String,
+        current: WebmailOpenPreference?,
+        browsers: [BrowserCandidate]
+    ) -> WebmailOpenPreference? {
+        BrowserRegistry.preference(
+            for: BrowserRegistry.candidate(matching: current, browsers: browsers),
+            chromeProfileDirectory: directory.isEmpty ? nil : directory
+        )
     }
 
     static func chromeProfileOptions(
