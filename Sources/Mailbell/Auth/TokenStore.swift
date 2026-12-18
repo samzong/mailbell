@@ -72,9 +72,35 @@ final class TokenStore: @unchecked Sendable {
         return try keychain.get(legacyRefreshAccount) != nil
     }
 
+    enum ConditionalSaveResult: Equatable, Sendable {
+        case saved(GoogleTokens)
+        case sessionRemoved
+        case sessionReplaced(GoogleTokens)
+    }
+
     func save(tokens: GoogleTokens) throws {
-        try Self.accountLocks.withLock(for: sessionAccount) {
+        _ = try Self.accountLocks.withLock(for: sessionAccount) {
             try saveUnlocked(tokens: tokens)
+        }
+    }
+
+    /// Saves `tokens` atomically under the account lock only if `expected` is
+    /// still the stored session. Prevents an in-flight token refresh from
+    /// restoring credentials after removal or overwriting a newer sign-in.
+    func saveIfSessionMatches(
+        _ tokens: GoogleTokens,
+        matching expected: GoogleTokens
+    ) throws -> ConditionalSaveResult {
+        try Self.accountLocks.withLock(for: sessionAccount) {
+            guard let currentJSON = try keychain.get(sessionAccount) else {
+                return .sessionRemoved
+            }
+            let current = try decodeSession(currentJSON)
+            guard current == expected else {
+                return .sessionReplaced(current)
+            }
+            let saved = try saveUnlocked(tokens: tokens)
+            return .saved(saved)
         }
     }
 
@@ -121,7 +147,8 @@ final class TokenStore: @unchecked Sendable {
 
     // MARK: - Helpers
 
-    private func saveUnlocked(tokens: GoogleTokens) throws {
+    @discardableResult
+    private func saveUnlocked(tokens: GoogleTokens) throws -> GoogleTokens {
         var resolved = tokens
         if resolved.refreshToken?.isEmpty ?? true {
             if let existingRefresh = try existingRefreshTokenUnlocked(), !existingRefresh.isEmpty {
@@ -137,6 +164,7 @@ final class TokenStore: @unchecked Sendable {
         }
         try keychain.set(json, sessionAccount)
         clearLegacyAccountItems()
+        return resolved
     }
 
     private func existingRefreshTokenUnlocked() throws -> String? {

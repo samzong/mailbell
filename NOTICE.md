@@ -16,3 +16,5 @@ Adapted patterns include:
 - `Keychain` in-place `SecItemUpdate`, `LAContext.interactionNotAllowed`, and
   single-item `.session` `TokenStore`
 - Bundle-derived identity helpers (`AppIdentity`)
+- Generation-guarded monitor lifecycle and single-retry `authFailed` refresh
+  handling (`MailMonitor`)
