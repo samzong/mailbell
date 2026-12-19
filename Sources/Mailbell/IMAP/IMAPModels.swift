@@ -7,6 +7,8 @@ struct MessageHeader: Identifiable, Equatable {
     let subject: String
     let date: String
     let gmThreadId: String?
+    /// IMAP `INTERNALDATE`: when Gmail received the message.
+    var receivedAt: Date?
 
     var id: Int { uid }
 }

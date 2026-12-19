@@ -3,6 +3,7 @@ import Foundation
 protocol MailMonitorDelegate: AnyObject {
     func monitor(_ accountID: UUID, didChangeStatus status: MonitorStatus, error: String?)
     func monitor(_ accountID: UUID, didNotify header: MessageHeader, result: NotificationPostResult)
+    func monitor(_ accountID: UUID, didUpdateInboxCount count: Int?, mode: MenuBarBadgeMode)
 }
 
 /// Runs one account's IMAP connection state machine:
@@ -24,21 +25,25 @@ final class MailMonitor: @unchecked Sendable {
     static let defaultIdleTimeoutRange: ClosedRange<TimeInterval> = (22 * 60)...(26 * 60)
     static let maxBackoffSeconds: TimeInterval = 60
 
-    private let stateLock = NSLock()
+    let stateLock = NSLock()
     private var _account: MailAccount
     private let userDefaults: UserDefaults
-    private var checkpoint: CheckpointStore
+    var badgeModeUnlocked: MenuBarBadgeMode
+    var muteNotificationsUnlocked: Bool
+    var checkpoint: CheckpointStore
     private let tokenProvider: AccountTokenProvider
     private let clientFactory: ClientFactory
-    private let idleTimeoutProvider: IdleTimeoutProvider
+    let idleTimeoutProvider: IdleTimeoutProvider
     private let backoffDelayProvider: BackoffDelayProvider
     private let notifier: Notifier
-    private let runState = MonitorRunState()
+    let runState = MonitorRunState()
 
     init(
         account: MailAccount,
         config: OAuthConfig,
         userDefaults: UserDefaults = .standard,
+        badgeMode: MenuBarBadgeMode = .off,
+        muteNotifications: Bool = false,
         tokenStore: TokenStore? = nil,
         tokenProvider: AccountTokenProvider? = nil,
         clientFactory: @escaping ClientFactory = { IMAPClient() },
@@ -55,6 +60,8 @@ final class MailMonitor: @unchecked Sendable {
     ) {
         _account = account
         self.userDefaults = userDefaults
+        badgeModeUnlocked = badgeMode
+        muteNotificationsUnlocked = muteNotifications
         checkpoint = CheckpointStore(accountID: account.id, userDefaults: userDefaults)
         self.tokenProvider = tokenProvider ?? AccountTokenProvider(
             accountID: account.id,
@@ -125,11 +132,6 @@ final class MailMonitor: @unchecked Sendable {
         runState.retireCurrentRun()
     }
 
-    /// Drops the active socket so the current run loop reconnects promptly.
-    func forceReconnect() {
-        runState.disconnectActiveClient()
-    }
-
     // MARK: - Run loop (state machine)
 
     private func runLoop(generation: Int) async {
@@ -185,9 +187,10 @@ final class MailMonitor: @unchecked Sendable {
         }
 
         reconcileCheckpoint(mailbox: mailbox)
+        let inbox = InboxTracker(mailbox: mailbox)
         onConnected()
         notifyStatus(.connected, generation: generation)
-        try await idleLoop(client: client, uidValidity: mailbox.uidValidity, generation: generation)
+        try await idleLoop(client: client, inbox: inbox, generation: generation)
     }
 
     private func authenticateWithSingleRefresh(
@@ -205,26 +208,21 @@ final class MailMonitor: @unchecked Sendable {
             try await client.authenticate(email: email, accessToken: refreshedToken)
         }
     }
+}
 
-    private func idleLoop(client: IMAPClient, uidValidity: Int, generation: Int) async throws {
-        try await fetchAndNotify(client: client, uidValidity: uidValidity, generation: generation)
-
-        while !Task.isCancelled, runState.isCurrent(generation) {
-            let timeout = idleTimeoutProvider()
-            let event = try await client.idle(timeout: timeout)
-            guard runState.isCurrent(generation) else { return }
-            switch event {
-            case .timedOut, .expunged, .mailboxChanged:
-                continue
-            case .newMessages:
-                try await fetchAndNotify(client: client, uidValidity: uidValidity, generation: generation)
-            }
-        }
-    }
-
-    private func fetchAndNotify(client: IMAPClient, uidValidity: Int, generation: Int) async throws {
+extension MailMonitor {
+    func fetchAndNotify(
+        client: IMAPClient,
+        inbox: InboxTracker,
+        generation: Int
+    ) async throws {
         let currentLastSeen = lastSeenUID
-        let headers = try await client.fetchHeaders(fromUID: currentLastSeen + 1)
+        let uidValidity = inbox.uidValidity
+        let mutedUntil = stateLock.withLock { checkpoint.mutedUntil }
+        let headers = try await client.fetchHeaders(
+            fromUID: currentLastSeen + 1,
+            onPush: commandPushHandler(inbox: inbox, generation: generation)
+        )
         guard runState.isCurrent(generation) else { return }
 
         let fresh = headers.filter { $0.uid > currentLastSeen }.sorted { $0.uid < $1.uid }
@@ -232,6 +230,11 @@ final class MailMonitor: @unchecked Sendable {
         for header in fresh {
             guard runState.isCurrent(generation) else { return }
             guard header.uid > lastSeenUID else { continue }
+            guard !muteNotifications else { return }
+            if header.wasReceived(before: mutedUntil) {
+                advanceCheckpoint(to: header.uid, accountID: currentAccount.id, uidValidity: uidValidity)
+                continue
+            }
             let result = await notifier(header, currentAccount)
             // Persist successful delivery even if sleep or reconnect retired this run
             // while `notify` was awaiting, so wake does not re-notify the same UID.
@@ -242,10 +245,12 @@ final class MailMonitor: @unchecked Sendable {
             delegate?.monitor(currentAccount.id, didNotify: header, result: result)
             advanceCheckpoint(to: header.uid, accountID: currentAccount.id, uidValidity: uidValidity)
         }
+        stateLock.withLock {
+            // Keep a newer date set by muting and unmuting during this fetch.
+            if mutedUntil != nil, checkpoint.mutedUntil == mutedUntil { checkpoint.mutedUntil = nil }
+        }
     }
-}
 
-private extension MailMonitor {
     func handleRunError(_ error: Error, generation: Int, backoffCap: inout TimeInterval) async -> Bool {
         if let tokenError = error as? TokenStore.TokenStoreError {
             return handleTokenStoreError(tokenError, generation: generation)
@@ -336,6 +341,8 @@ private extension MailMonitor {
                 Log.info("UIDVALIDITY changed; rebaselining without notifying backlog.")
                 checkpoint.storedUIDValidity = mailbox.uidValidity
                 checkpoint.lastSeenUID = baselineUID
+            } else if muteNotificationsUnlocked {
+                checkpoint.lastSeenUID = max(checkpoint.lastSeenUID, baselineUID)
             }
         }
     }
@@ -355,5 +362,14 @@ private extension MailMonitor {
     func notifyStatus(_ status: MonitorStatus, error: String? = nil, generation: Int) {
         guard runState.isCurrent(generation) else { return }
         notifyStatus(status, error: error)
+    }
+}
+
+private extension MessageHeader {
+    /// Allows for whole-second `INTERNALDATE` and clocks a few seconds apart:
+    /// a late notification is better than a lost one.
+    func wasReceived(before date: Date?) -> Bool {
+        guard let date, let receivedAt else { return false }
+        return receivedAt < date.addingTimeInterval(-10)
     }
 }

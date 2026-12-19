@@ -44,6 +44,18 @@ struct AccountRuntimeState: Identifiable, Equatable {
     var status: MonitorStatus
     var lastError: String?
     var webmailOpenError: String?
+    var inboxCount: Int?
 
     var id: UUID { account.id }
+
+    /// The last count, unless the account is disabled or stopped watching its inbox.
+    var visibleInboxCount: Int? {
+        guard account.isEnabled else { return nil }
+        switch status {
+        case .connecting, .connected, .reconnecting:
+            return inboxCount
+        case .signedOut, .reauthRequired, .error:
+            return nil
+        }
+    }
 }

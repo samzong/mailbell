@@ -28,8 +28,9 @@ The app should let the user keep reading and managing mail in Gmail Web. It shou
 - The user signs in with one or more Google accounts through OAuth.
 - New Gmail inbox messages create native macOS notifications.
 - Clicking a notification opens Gmail Web using the account's configured browser (system default by default).
-- The menu provides aggregate account health, first-run account setup when needed, `Settings`, and `Quit`.
-- Settings stay small: account status/actions, browser routing, and start at login.
+- The menu provides aggregate account health, one row per account that opens its Gmail, `Refresh Now`, first-run account setup when needed, `Settings`, and `Quit`.
+- An optional counter beside the bell shows unread or total Inbox messages across accounts. It is off by default and hidden at zero.
+- Settings stay small: account status/actions, browser routing, the menu bar counter, muting desktop notifications, and start at login. Mail received before unmuting (by IMAP `INTERNALDATE`, with 10 seconds of tolerance), including mail still waiting when muting, is not notified later.
 
 ## Recommended Architecture
 
@@ -153,7 +154,7 @@ The design is push-based (IMAP IDLE) and never content-polls. The happy path is 
 - **Network awareness:** use `NWPathMonitor` to react immediately to network, interface, and VPN changes and reconnect, instead of waiting for a TCP timeout.
 - **Liveness:** enable TCP keepalive and re-arm IDLE on an app-side timer below the 29-minute IMAP limit (RFC 2177). Treat a missed re-arm round-trip as a dead connection.
 - **Sleep/wake:** observe `NSWorkspace` sleep/wake notifications and pre-warm a reconnect on wake rather than waiting for the next IDLE cycle.
-- **Idle cost:** one long-lived TLS connection per enabled account, quiet except for the periodic re-arm; no short-interval timers that wake the CPU or radio. Do not defeat App Nap for the parts of the app that can sleep.
+- **Idle cost:** one long-lived TLS connection per enabled account, quiet except for the periodic re-arm and, when the optional counter needs it, an unread count lookup after a mailbox change and at each re-arm; no short-interval timers that wake the CPU or radio. Do not defeat App Nap for the parts of the app that can sleep.
 - **No data loss on reconnect:** use the `(UIDVALIDITY, lastSeenUID)` checkpoint to fill gaps, and rate-limit notifications so a large backlog or first sync cannot flood Notification Center.
 
 ## Accounts and Providers

@@ -16,6 +16,7 @@ final class IMAPClient {
         case authFailed(String)
         case authUnavailable(String)
         case selectFailed(String)
+        case commandRejected(String)
         case unexpected(String)
         case timedOut
 
@@ -24,6 +25,7 @@ final class IMAPClient {
             case .authFailed(let detail): return "IMAP authentication failed: \(detail)"
             case .authUnavailable(let detail): return "IMAP authentication temporarily unavailable: \(detail)"
             case .selectFailed(let detail): return "IMAP SELECT failed: \(detail)"
+            case .commandRejected(let detail): return "IMAP command rejected: \(detail)"
             case .unexpected(let detail): return "Unexpected IMAP response: \(detail)"
             case .timedOut: return "IMAP server did not respond in time."
             }
@@ -146,10 +148,13 @@ final class IMAPClient {
 
     // MARK: - IDLE
 
-    /// Enters IDLE and returns when mailbox state changes or `timeout` elapses
-    /// (re-arm window). Guards the post-`DONE` wait with `doneResponseTimeout`
+    /// Enters IDLE and returns when `onPush` accepts a mailbox change or `timeout`
+    /// elapses (re-arm window). Guards the post-`DONE` wait with `doneResponseTimeout`
     /// so a half-open socket cannot hang indefinitely.
-    func idle(timeout: TimeInterval) async throws -> IdleEvent {
+    func idle(
+        timeout: TimeInterval,
+        onPush: (IdleEvent) -> Bool = { _ in true }
+    ) async throws -> IdleEvent {
         let tag = nextTag()
         try await enterIdle(tag: tag)
 
@@ -176,7 +181,9 @@ final class IMAPClient {
             doneWatchdog.cancel()
         }
 
-        return try await readIdleUntilTagged(tag: tag, doneWatchdog: doneWatchdog, sendDone: sendDone)
+        return try await readIdleUntilTagged(
+            tag: tag, doneWatchdog: doneWatchdog, onPush: onPush, sendDone: sendDone
+        )
     }
 
     // MARK: - Fetch headers
@@ -184,11 +191,11 @@ final class IMAPClient {
     /// Fetches headers for UIDs in `[fromUID, *]` (i.e. UID >= fromUID).
     /// Resets the inactivity deadline on every line/literal read so large
     /// backlogs do not get discarded by a fixed total timeout.
-    func fetchHeaders(fromUID: Int) async throws -> [MessageHeader] {
+    func fetchHeaders(fromUID: Int, onPush: (IdleEvent) -> Void = { _ in }) async throws -> [MessageHeader] {
         try await withInactivityTimeout(commandTimeout) { watchdog in
             let tag = nextTag()
             let fields = "BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)]"
-            try await connection.send("\(tag) UID FETCH \(fromUID):* (UID X-GM-THRID \(fields))")
+            try await connection.send("\(tag) UID FETCH \(fromUID):* (UID X-GM-THRID INTERNALDATE \(fields))")
 
             var headers: [MessageHeader] = []
             while true {
@@ -197,7 +204,11 @@ final class IMAPClient {
                 if line.hasPrefix("* "), line.uppercased().contains("FETCH") {
                     if let header = try await parseFetch(line, watchdog: watchdog) {
                         headers.append(header)
+                        continue
                     }
+                }
+                if let push = Self.parseIdlePush(line) {
+                    onPush(push)
                     continue
                 }
                 if line.hasPrefix("\(tag) OK") { break }
@@ -225,13 +236,14 @@ final class IMAPClient {
     private func readIdleUntilTagged(
         tag: String,
         doneWatchdog: IMAPActivityWatchdog,
+        onPush: (IdleEvent) -> Bool,
         sendDone: @Sendable () async -> Void
     ) async throws -> IdleEvent {
         var event: IdleEvent?
         do {
             while true {
                 let line = try await connection.readLine()
-                if let pushed = Self.parseIdlePush(line) {
+                if let pushed = Self.parseIdlePush(line), onPush(pushed) {
                     event = Self.mergeIdleEvent(current: event, incoming: pushed)
                     await sendDone()
                 }
@@ -248,26 +260,6 @@ final class IMAPClient {
             }
             throw error
         }
-    }
-
-    private static func parseIdlePush(_ line: String) -> IdleEvent? {
-        if let exists = IMAPParser.parseUntagged(line, suffix: "EXISTS") {
-            return .newMessages(exists: exists)
-        }
-        if let sequenceNumber = IMAPParser.parseExpunge(line) {
-            return .expunged(sequenceNumber: sequenceNumber)
-        }
-        if isFlagFetch(line) {
-            return .mailboxChanged
-        }
-        return nil
-    }
-
-    private static func mergeIdleEvent(current: IdleEvent?, incoming: IdleEvent) -> IdleEvent {
-        if case .newMessages = incoming {
-            return incoming
-        }
-        return current ?? incoming
     }
 
     private func parseFetch(_ firstLine: String, watchdog: IMAPActivityWatchdog) async throws -> MessageHeader? {
@@ -309,6 +301,49 @@ final class IMAPClient {
 }
 
 extension IMAPClient {
+    /// Counts unread messages in the examined mailbox (RFC 4731 `ESEARCH`).
+    func searchUnreadCount(onPush: (IdleEvent) -> Void = { _ in }) async throws -> Int {
+        try await withInactivityTimeout(commandTimeout) { watchdog in
+            let tag = nextTag()
+            try await connection.send("\(tag) UID SEARCH RETURN (COUNT) UNSEEN")
+
+            var count = 0
+            while true {
+                let line = try await connection.readLine()
+                watchdog.touch()
+                if let total = IMAPParser.parseSearchCount(line) {
+                    count = total
+                } else if let push = Self.parseIdlePush(line) {
+                    onPush(push)
+                } else if line.hasPrefix("\(tag) OK") {
+                    return count
+                } else if line.hasPrefix("\(tag) NO") || line.hasPrefix("\(tag) BAD") {
+                    throw IMAPError.commandRejected(line)
+                }
+            }
+        }
+    }
+
+    private static func parseIdlePush(_ line: String) -> IdleEvent? {
+        if let exists = IMAPParser.parseUntagged(line, suffix: "EXISTS") {
+            return .newMessages(exists: exists)
+        }
+        if let sequenceNumber = IMAPParser.parseExpunge(line) {
+            return .expunged(sequenceNumber: sequenceNumber)
+        }
+        if isFlagFetch(line) {
+            return .mailboxChanged
+        }
+        return nil
+    }
+
+    private static func mergeIdleEvent(current: IdleEvent?, incoming: IdleEvent) -> IdleEvent {
+        if case .newMessages = incoming {
+            return incoming
+        }
+        return current ?? incoming
+    }
+
     static func classifyAuthFailure(
         tag: String,
         line: String,

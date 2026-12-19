@@ -62,6 +62,19 @@ final class IMAPClientTests: XCTestCase {
         XCTAssertEqual(connection.sentLines, ["A0001 IDLE", "DONE\r\n"])
     }
 
+    func testUnreadSearchAsksOnlyForCount() async throws {
+        let connection = ScriptedIMAPConnection(lines: [
+            "* ESEARCH (TAG \"A0001\") UID COUNT 4213",
+            "A0001 OK SEARCH completed"
+        ])
+        let client = IMAPClient(connection: connection)
+
+        let count = try await client.searchUnreadCount()
+
+        XCTAssertEqual(count, 4213)
+        XCTAssertEqual(connection.sentLines, ["A0001 UID SEARCH RETURN (COUNT) UNSEEN"])
+    }
+
     func testIdleTimesOutWhenDoneResponseNeverArrives() async {
         let connection = StallingIMAPConnection(initialLines: ["+ idling"])
         let client = IMAPClient(
