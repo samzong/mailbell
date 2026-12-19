@@ -5,7 +5,7 @@
     <meta http-equiv="X-UA-Compatible" content="IE=edge">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Privacy Policy Mailbell</title>
-    <meta name="description" content="Last updated: June 4, 2026">
+    <meta name="description" content="Last updated: December 18, 2026">
     <meta name="keywords" content="macOS, Gmail, menu bar, notifications, IMAP IDLE, OAuth, mailbell">
     <link rel="stylesheet" type="text/css" href="css/main.css?v=1.34.5">
     <link rel="stylesheet" type="text/css" href="css/tocbot.css?v=1.34.5">
@@ -38,7 +38,7 @@
     <div style="max-width:720px;" class="warpper-content warpper notocs">
       <markdown-style theme-auto-switch-disabled="">
         <h1 id="privacy-policy"><a aria-hidden="true" tabindex="-1" href="#privacy-policy" class="anchor"><span class="icon icon-link"></span></a>Privacy Policy</h1>
-        <p><strong>Last updated:</strong> June 4, 2026</p>
+        <p><strong>Last updated:</strong> December 18, 2026</p>
         <p>Mailbell ("the app") is a macOS menu bar application published by <a href="https://github.com/samzong">samzong</a>. This policy describes what data the app handles and how.</p>
         <h2 id="summary"><a aria-hidden="true" tabindex="-1" href="#summary" class="anchor"><span class="icon icon-link"></span></a>Summary</h2>
         <p>Mailbell runs on your Mac. It connects directly to Google (OAuth and Gmail IMAP) to detect new inbox mail and show local notifications. The app does not operate a separate cloud service that stores your email, credentials, or notification history.</p>
@@ -48,6 +48,7 @@
           <li><strong>OAuth tokens</strong> (access and refresh tokens) and optional <strong>OAuth client secret</strong> — stored in the macOS Keychain</li>
           <li><strong>Account email addresses</strong>, connection/checkpoint state, and non-secret UI preferences — stored in app preferences (<code>UserDefaults</code>)</li>
           <li><strong>Message headers</strong> used for notifications: sender, subject, date, and identifiers needed to open the thread in Gmail Web — fetched over IMAP when new mail arrives; not written to a remote Mailbell server</li>
+          <li><strong>Inbox counts</strong> for the optional menu bar counter: unread and total message numbers read over IMAP; kept in memory only</li>
         </ul>
         <h3 id="sent-to-google-by-design"><a aria-hidden="true" tabindex="-1" href="#sent-to-google-by-design" class="anchor"><span class="icon icon-link"></span></a>Sent to Google (by design)</h3>
         <ul>
