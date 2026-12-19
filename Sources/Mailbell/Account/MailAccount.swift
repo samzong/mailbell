@@ -59,3 +59,11 @@ struct AccountRuntimeState: Identifiable, Equatable {
         }
     }
 }
+
+extension [AccountRuntimeState] {
+    /// The order of the account rows in the menu. It does not depend on
+    /// status, so rows stay in place while accounts reconnect.
+    var inMenuOrder: [AccountRuntimeState] {
+        sorted { $0.account.email.localizedCaseInsensitiveCompare($1.account.email) == .orderedAscending }
+    }
+}

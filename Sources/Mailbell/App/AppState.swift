@@ -25,6 +25,10 @@ final class AppState: ObservableObject {
     static let muteNotificationsKey = "mailbell.muteNotifications"
     private let userDefaults: UserDefaults
     private let supervisor: AccountSupervisor
+    /// True while a command for several inboxes is opening them. The menu
+    /// disables those commands meanwhile.
+    @Published private(set) var isOpeningInboxes = false
+    private(set) var openInboxesTask: Task<Void, Never>?
 
     init(userDefaults: UserDefaults = .standard, supervisor: AccountSupervisor? = nil) {
         self.userDefaults = userDefaults
@@ -109,6 +113,20 @@ final class AppState: ObservableObject {
     func openGmail(accountID: UUID) {
         Task {
             await supervisor.openGmail(accountID: accountID)
+        }
+    }
+
+    /// Opens every enabled inbox, or without `includeAll` leaves out those
+    /// that `InboxOpenPlan` knows to be at zero.
+    func openInboxes(includeAll: Bool) {
+        // A second click while inboxes are still opening would open each one twice.
+        guard openInboxesTask == nil else { return }
+        let plan = InboxOpenPlan(states: accounts, includeAll: includeAll)
+        isOpeningInboxes = true
+        openInboxesTask = Task { [weak self] in
+            await self?.supervisor.openInboxes(accountIDs: plan.accountIDs)
+            self?.openInboxesTask = nil
+            self?.isOpeningInboxes = false
         }
     }
 

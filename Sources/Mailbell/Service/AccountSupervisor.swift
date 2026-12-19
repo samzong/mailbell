@@ -29,9 +29,13 @@ final class AccountSupervisor {
         }
     }
 
+    /// The last argument is true inside a batch of opens.
+    typealias WebmailOpen = @MainActor (URL, MailAccount?, _ inBatch: Bool) async -> WebmailOpenOutcome
+
     weak var delegate: AccountSupervisorDelegate?
 
     private let configProvider: () -> OAuthConfig?
+    let webmailOpener: WebmailOpen
     private let accountStore: AccountStore
     private let userDefaults: UserDefaults
     var accounts: [MailAccount]
@@ -40,7 +44,7 @@ final class AccountSupervisor {
     private var inboxCounts: [UUID: Int] = [:]
     private var connectionErrors: [UUID: String] = [:]
     private var notificationErrors: [UUID: String] = [:]
-    private var webmailOpenErrors: [UUID: String] = [:]
+    var webmailOpenErrors: [UUID: String] = [:]
     private var badgeMode: MenuBarBadgeMode
     private var muteNotifications: Bool
     private var isAuthenticating = false
@@ -56,9 +60,13 @@ final class AccountSupervisor {
         accountStore: AccountStore = AccountStore(),
         userDefaults: UserDefaults = .standard,
         badgeMode: MenuBarBadgeMode = .off,
-        muteNotifications: Bool = false
+        muteNotifications: Bool = false,
+        webmailOpener: @escaping WebmailOpen = {
+            await WebmailOpener.open(url: $0, account: $1, waitForChromeLaunch: $2)
+        }
     ) {
         self.configProvider = configProvider
+        self.webmailOpener = webmailOpener
         self.accountStore = accountStore
         self.userDefaults = userDefaults
         self.badgeMode = badgeMode
@@ -275,7 +283,9 @@ final class AccountSupervisor {
         statuses[account.id] = initialStatus(for: account)
         return monitor
     }
+}
 
+extension AccountSupervisor {
     private func initialStatus(for account: MailAccount) -> MonitorStatus {
         guard account.isEnabled else { return .signedOut }
         return .signedOut
@@ -284,9 +294,7 @@ final class AccountSupervisor {
     func publish() {
         delegate?.accountSupervisorDidUpdate(states: accountStates, aggregateStatus: aggregateStatus)
     }
-}
 
-extension AccountSupervisor {
     func updatePreferences(badgeMode: MenuBarBadgeMode, muteNotifications: Bool) {
         guard self.badgeMode != badgeMode || self.muteNotifications != muteNotifications else { return }
         let modeChanged = self.badgeMode != badgeMode
@@ -321,30 +329,6 @@ extension AccountSupervisor {
         accounts = accountStore.upsert(account)
         webmailOpenErrors[accountID] = nil
         publish()
-    }
-
-    func openGmail(accountID: UUID) async {
-        guard let account = accounts.first(where: { $0.id == accountID }) else { return }
-        let url = MailProviderRegistry.provider(for: account.providerID).webmailURL(for: account)
-        await applyWebmailOpen(url: url, account: account, accountID: accountID)
-    }
-
-    func openWebmail(accountID: UUID?, url: URL) async {
-        let account = accountID.flatMap { id in accounts.first(where: { $0.id == id }) }
-        await applyWebmailOpen(url: url, account: account, accountID: account?.id ?? accountID)
-    }
-
-    private func applyWebmailOpen(url: URL, account: MailAccount?, accountID: UUID?) async {
-        let outcome = await WebmailOpener.open(url: url, account: account)
-        if let accountID {
-            switch outcome {
-            case .opened:
-                webmailOpenErrors[accountID] = nil
-            case let .openedWithFallback(message), let .failed(message):
-                webmailOpenErrors[accountID] = message
-            }
-            publish()
-        }
     }
 }
 

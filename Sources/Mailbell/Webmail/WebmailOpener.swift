@@ -6,9 +6,11 @@ enum WebmailOpener {
     static func open(
         url: URL,
         account: MailAccount?,
+        waitForChromeLaunch: Bool = false,
         homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser,
         fileManager: FileManager = .default,
-        workspace: NSWorkspace = .shared
+        workspace: NSWorkspace = .shared,
+        chrome: ChromeLauncher = .system
     ) async -> WebmailOpenOutcome {
         let preference = account?.webmailOpenPreference
         guard let preference else {
@@ -38,7 +40,9 @@ enum WebmailOpener {
                     context: OpenContext(
                         homeDirectory: homeDirectory,
                         fileManager: fileManager,
-                        workspace: workspace
+                        workspace: workspace,
+                        chrome: chrome,
+                        waitForChromeLaunch: waitForChromeLaunch
                     )
                 )
             }
@@ -72,18 +76,39 @@ enum WebmailOpener {
             )
         }
 
-        let process = Process()
-        process.executableURL = executable
-        process.arguments = ["--profile-directory=\(profileDirectory)", url.absoluteString]
+        let before = context.chrome.state()
         do {
-            try process.run()
-            return .opened
+            try context.chrome.run(executable, ["--profile-directory=\(profileDirectory)", url.absoluteString])
         } catch {
             return mergeFallback(
                 await openWithApplication(url: url, appURL: appURL, workspace: context.workspace),
                 message: "Could not open \(destinationName(for: url)) with the selected Chrome profile."
             )
         }
+        // In a batch the next inbox may go through LaunchServices, and Chrome
+        // loses that URL while it is still starting from this launch. Only a
+        // cold start waits: a Chrome that is already starting, and may never
+        // finish, gets no second wait.
+        guard context.waitForChromeLaunch, before == .notRunning else { return .opened }
+        let isReady = { context.chrome.state() == .running }
+        if await waitForLaunch(timeout: context.chrome.launchTimeout, isReady: isReady) { return .opened }
+        return .openedWithFallback(message: "Chrome did not finish starting. The next inbox may not have opened.")
+    }
+
+    /// Returns true once `isReady`, or false at the deadline or when the task
+    /// is cancelled.
+    static func waitForLaunch(
+        timeout: Duration = .seconds(10),
+        step: Duration = .milliseconds(100),
+        isReady: () -> Bool
+    ) async -> Bool {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: timeout)
+        while !isReady() {
+            guard clock.now < deadline, !Task.isCancelled else { return false }
+            do { try await Task.sleep(for: step) } catch { return false }
+        }
+        return true
     }
 
     private static func chromeExecutableURL(appURL: URL) -> URL {
@@ -151,5 +176,32 @@ enum WebmailOpener {
         let homeDirectory: URL
         let fileManager: FileManager
         let workspace: NSWorkspace
+        let chrome: ChromeLauncher
+        let waitForChromeLaunch: Bool
     }
+}
+
+/// Starts Chrome with a profile and reports whether it is running. Tests
+/// replace it, so no real browser starts.
+struct ChromeLauncher: Sendable {
+    enum State: Sendable { case notRunning, starting, running }
+
+    let state: @MainActor () -> State
+    let run: @MainActor (_ executable: URL, _ arguments: [String]) throws -> Void
+    /// How long a batch waits for a cold Chrome to finish starting.
+    var launchTimeout: Duration = .seconds(10)
+
+    static let system = ChromeLauncher(
+        state: {
+            let apps = NSRunningApplication.runningApplications(withBundleIdentifier: BrowserRegistry.chromeBundleID)
+            if apps.contains(where: \.isFinishedLaunching) { return .running }
+            return apps.isEmpty ? .notRunning : .starting
+        },
+        run: { executable, arguments in
+            let process = Process()
+            process.executableURL = executable
+            process.arguments = arguments
+            try process.run()
+        }
+    )
 }

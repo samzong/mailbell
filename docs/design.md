@@ -28,8 +28,9 @@ The app should let the user keep reading and managing mail in Gmail Web. It shou
 - The user signs in with one or more Google accounts through OAuth.
 - New Gmail inbox messages create native macOS notifications.
 - Clicking a notification opens Gmail Web using the account's configured browser (system default by default).
-- The menu provides aggregate account health, one row per account that opens its Gmail, `Refresh Now`, first-run account setup when needed, `Settings`, and `Quit`.
+- The menu provides aggregate account health, one row per account that opens its Gmail, commands that open several inboxes when two or more accounts are enabled, `Refresh Now`, first-run account setup when needed, `Settings`, and `Quit`.
 - An optional counter beside the bell shows unread or total Inbox messages across accounts. It is off by default and hidden at zero.
+- `Open All Inboxes` opens every enabled inbox. When the counter shows zero for at least one connected or connecting inbox and more for another, `Open Unread Inboxes` or `Open Inboxes With Mail` (by counter setting) appears above it and skips those inboxes at zero. An inbox whose count is unknown, or whose account is reconnecting, signed out or in error, is still opened. Both commands are disabled while they are opening inboxes.
 - Settings stay small: account status/actions, browser routing, the menu bar counter, muting desktop notifications, message previews, and start at login. Mail received before unmuting (by IMAP `INTERNALDATE`, with 10 seconds of tolerance), including mail still waiting when muting, is not notified later.
 
 ## Recommended Architecture
