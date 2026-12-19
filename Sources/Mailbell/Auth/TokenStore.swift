@@ -92,10 +92,11 @@ final class TokenStore: @unchecked Sendable {
         matching expected: GoogleTokens
     ) throws -> ConditionalSaveResult {
         try Self.accountLocks.withLock(for: sessionAccount) {
-            guard let currentJSON = try keychain.get(sessionAccount) else {
+            // Legacy items are still the stored session if their upgrade failed to save.
+            let currentJSON = try keychain.get(sessionAccount)
+            guard let current = try currentJSON.map(decodeSession) ?? legacySessionUnlocked() else {
                 return .sessionRemoved
             }
-            let current = try decodeSession(currentJSON)
             guard current == expected else {
                 return .sessionReplaced(current)
             }
@@ -194,12 +195,7 @@ final class TokenStore: @unchecked Sendable {
     }
 
     private func migratePerAccountLegacyItemsUnlocked() throws -> GoogleTokens? {
-        guard legacyRefreshAccount != sessionAccount else { return nil }
-        let legacyRefresh = try keychain.get(legacyRefreshAccount)
-        let legacyAccess = try keychain.get(legacyAccessAccount)
-        guard let merged = Self.mergeLegacy(refresh: legacyRefresh, accessJSON: legacyAccess) else {
-            return nil
-        }
+        guard let merged = try legacySessionUnlocked() else { return nil }
 
         if let refresh = merged.refreshToken, !refresh.isEmpty {
             do {
@@ -209,6 +205,13 @@ final class TokenStore: @unchecked Sendable {
             }
         }
         return merged
+    }
+
+    private func legacySessionUnlocked() throws -> GoogleTokens? {
+        guard legacyRefreshAccount != sessionAccount else { return nil }
+        let legacyRefresh = try keychain.get(legacyRefreshAccount)
+        let legacyAccess = try keychain.get(legacyAccessAccount)
+        return Self.mergeLegacy(refresh: legacyRefresh, accessJSON: legacyAccess)
     }
 
     private static func mergeLegacy(refresh: String?, accessJSON: String?) -> GoogleTokens? {

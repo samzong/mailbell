@@ -4,46 +4,48 @@ import Foundation
 /// `=?UTF-8?B?...?=` and `=?UTF-8?Q?...?=`. Falls back to the raw text.
 enum MIMEHeaderDecoder {
     static func decode(_ input: String) -> String {
-        guard input.contains("=?") else { return input }
-
         var result = ""
         var remainder = Substring(input)
+        var followsEncodedWord = false
 
         while let start = remainder.range(of: "=?") {
-            result += remainder[remainder.startIndex..<start.lowerBound]
-            let afterStart = remainder[start.upperBound...]
-            guard let end = afterStart.range(of: "?=") else {
-                result += remainder[start.lowerBound...]
-                remainder = Substring("")
-                break
+            let parts = remainder[start.upperBound...]
+                .split(separator: "?", maxSplits: 2, omittingEmptySubsequences: false)
+            guard parts.count == 3, isToken(parts[0]), isToken(parts[1]) else {
+                // A literal `=?`, not an encoded-word: keep it and look for the next one.
+                result += remainder[..<start.upperBound]
+                remainder = remainder[start.upperBound...]
+                followsEncodedWord = false
+                continue
             }
-            let token = afterStart[afterStart.startIndex..<end.lowerBound]
-            if let decoded = decodeWord(String(token)) {
-                result += decoded
-            } else {
-                result += "=?" + token + "?="
+            // Stop at the first unterminated word: rescanning for every `=?` is quadratic.
+            guard let end = parts[2].range(of: "?=") else { break }
+            let decoded = decodeWord(charset: parts[0], encoding: parts[1], text: parts[2][..<end.lowerBound])
+            let text = remainder[..<start.lowerBound]
+            // RFC 2047 6.2: whitespace between adjacent encoded-words is not displayed.
+            if !followsEncodedWord || decoded == nil || !text.allSatisfy(\.isWhitespace) {
+                result += text
             }
-            remainder = afterStart[end.upperBound...]
+            result += decoded ?? String(remainder[start.lowerBound..<end.upperBound])
+            remainder = parts[2][end.upperBound...]
+            followsEncodedWord = decoded != nil
         }
         result += remainder
         return result.isEmpty ? input : result
     }
 
-    private static func decodeWord(_ token: String) -> String? {
-        // token = charset?encoding?text
-        let parts = token.split(separator: "?", maxSplits: 2, omittingEmptySubsequences: false)
-        guard parts.count == 3 else { return nil }
-        let charset = String(parts[0])
-        let encoding = parts[1].uppercased()
-        let text = String(parts[2])
-        let stringEncoding = encodingFor(charset)
+    /// The charset and encoding of an encoded-word hold no whitespace (RFC 2047 2).
+    private static func isToken(_ field: Substring) -> Bool {
+        !field.isEmpty && field.allSatisfy { $0.isASCII && !$0.isWhitespace }
+    }
 
-        switch encoding {
+    private static func decodeWord(charset: Substring, encoding: Substring, text: Substring) -> String? {
+        let stringEncoding = stringEncoding(forCharset: charset)
+        switch encoding.uppercased() {
         case "B":
-            guard let data = Data(base64Encoded: text) else { return nil }
-            return String(data: data, encoding: stringEncoding)
+            return Data(base64Encoded: String(text)).flatMap { String(data: $0, encoding: stringEncoding) }
         case "Q":
-            return decodeQ(text, encoding: stringEncoding)
+            return decodeQ(String(text), encoding: stringEncoding)
         default:
             return nil
         }
@@ -71,12 +73,11 @@ enum MIMEHeaderDecoder {
         return String(data: Data(bytes), encoding: encoding)
     }
 
-    private static func encodingFor(_ charset: String) -> String.Encoding {
-        switch charset.uppercased() {
-        case "UTF-8", "UTF8": return .utf8
-        case "ISO-8859-1", "LATIN1": return .isoLatin1
-        case "US-ASCII", "ASCII": return .ascii
-        default: return .utf8
-        }
+    private static func stringEncoding(forCharset charset: Substring) -> String.Encoding {
+        // RFC 2231 allows a language suffix, e.g. `UTF-8*en`.
+        let name = charset.prefix { $0 != "*" }.uppercased()
+        let encoding = CFStringConvertIANACharSetNameToEncoding(name as CFString)
+        guard encoding != kCFStringEncodingInvalidId else { return .utf8 }
+        return String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(encoding))
     }
 }

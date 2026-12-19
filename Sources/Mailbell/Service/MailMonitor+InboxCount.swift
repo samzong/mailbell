@@ -50,19 +50,22 @@ extension MailMonitor {
         }
     }
 
+    /// Calls `onIdle` each time the server accepts `IDLE`. Backoff resets only
+    /// then, or a refused fetch would reconnect about every second.
     func idleLoop(
         client: IMAPClient,
         inbox: InboxTracker,
-        generation: Int
+        generation: Int,
+        onIdle: () -> Void
     ) async throws {
         while !Task.isCancelled, runState.isCurrent(generation) {
             try await settle(client: client, inbox: inbox, generation: generation)
             guard runState.isCurrent(generation) else { return }
 
-            _ = try await client.idle(timeout: idleTimeoutProvider()) { push in
+            _ = try await client.idle(timeout: idleTimeoutProvider(), onPush: { push in
                 handlePush(push, inbox: inbox, generation: generation)
                 return badgeMode == .unread || (inbox.hasArrivals && !muteNotifications)
-            }
+            }, onStarted: onIdle)
             if badgeMode == .unread {
                 inbox.isCountStale = true
             }

@@ -205,7 +205,8 @@ final class AccountSupervisor {
             return existing
         }
 
-        let account = MailAccount(providerID: providerID, email: email)
+        let storedID = accountStore.unreadableAccountID(providerID: providerID, email: email)
+        let account = MailAccount(id: storedID ?? UUID(), providerID: providerID, email: email)
         accounts = accountStore.upsert(account)
         return account
     }

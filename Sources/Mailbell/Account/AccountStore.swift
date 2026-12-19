@@ -12,8 +12,12 @@ final class AccountStore {
     }
 
     func loadAccounts() -> [MailAccount] {
-        if let data = userDefaults.data(forKey: accountsKey),
-           let accounts = try? JSONDecoder().decode([MailAccount].self, from: data) {
+        if let data = userDefaults.data(forKey: accountsKey) {
+            let entries = Self.decodeEntries(data)
+            let accounts = entries.compactMap(\.account)
+            if accounts.count < entries.count {
+                Log.error("Skipped \(entries.count - accounts.count) saved account(s) this version cannot read.")
+            }
             return accounts
         }
 
@@ -31,8 +35,54 @@ final class AccountStore {
     }
 
     func saveAccounts(_ accounts: [MailAccount]) {
-        guard let data = try? JSONEncoder().encode(accounts) else { return }
+        guard var data = try? JSONEncoder().encode(accounts) else { return }
+        let savedIDs = Set(accounts.map(\.id))
+        let unreadable = unreadableEntries().filter { entry in
+            Self.storedID(of: entry).map { !savedIDs.contains($0) } ?? true
+        }
+        if !unreadable.isEmpty {
+            guard let encoded = try? JSONSerialization.jsonObject(with: data) as? [Any],
+                  let merged = try? JSONSerialization.data(withJSONObject: encoded + unreadable) else { return }
+            data = merged
+        }
         userDefaults.set(data, forKey: accountsKey)
+    }
+
+    /// The id of a stored account this build cannot read. Signing in again
+    /// under that id replaces the entry and reuses its Keychain session and
+    /// checkpoint instead of leaving them behind.
+    func unreadableAccountID(providerID: MailProviderID, email: String) -> UUID? {
+        unreadableEntries().lazy.compactMap { entry -> UUID? in
+            guard let fields = entry as? [String: Any],
+                  fields["providerID"] as? String == providerID.rawValue,
+                  let storedEmail = fields["email"] as? String,
+                  storedEmail.caseInsensitiveCompare(email) == .orderedSame else { return nil }
+            return Self.storedID(of: entry)
+        }.first
+    }
+
+    /// Stored accounts this build cannot decode, such as ones a newer version
+    /// wrote. Saving keeps each one unless an account with its id is saved.
+    private func unreadableEntries() -> [Any] {
+        guard let data = userDefaults.data(forKey: accountsKey),
+              let stored = try? JSONSerialization.jsonObject(with: data) as? [Any] else { return [] }
+        return zip(stored, Self.decodeEntries(data)).filter { $1.account == nil }.map(\.0)
+    }
+
+    private static func storedID(of entry: Any) -> UUID? {
+        ((entry as? [String: Any])?["id"] as? String).flatMap(UUID.init(uuidString:))
+    }
+
+    private static func decodeEntries(_ data: Data) -> [StoredEntry] {
+        (try? JSONDecoder().decode([StoredEntry].self, from: data)) ?? []
+    }
+
+    private struct StoredEntry: Decodable {
+        let account: MailAccount?
+
+        init(from decoder: Decoder) {
+            account = try? MailAccount(from: decoder)
+        }
     }
 
     func upsert(_ account: MailAccount) -> [MailAccount] {

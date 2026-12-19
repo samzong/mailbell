@@ -73,4 +73,29 @@ final class IMAPParserTests: XCTestCase {
         XCTAssertEqual(header?.gmThreadId, "999888")
         XCTAssertEqual(header?.subject, "Trailing")
     }
+
+    func testNonUTF8HeaderBytesKeepSenderAndSubject() {
+        var block = Data("From: Jos".utf8)
+        block.append(0xE9)
+        block.append(Data(" <jose@example.com>\r\nSubject: Café 42\r\n\r\n".utf8))
+        let header = IMAPParser.parseFetch(
+            firstLine: "* 1 FETCH (UID 7 BODY[HEADER.FIELDS (FROM SUBJECT DATE)] {\(block.count)}",
+            headerBlock: block
+        )
+
+        XCTAssertEqual(header?.subject, "Café 42")
+        XCTAssertEqual(header?.from, "Jos\u{FFFD} <jose@example.com>")
+    }
+
+    func testTruncatedUTF8KeepsTheRestOfTheLine() {
+        var block = Data("Subject: 你好 café".utf8)
+        block.append(contentsOf: [0xE4, 0xBD])
+        block.append(Data("\r\n\r\n".utf8))
+        let header = IMAPParser.parseFetch(
+            firstLine: "* 1 FETCH (UID 7 BODY[HEADER.FIELDS (FROM SUBJECT DATE)] {\(block.count)}",
+            headerBlock: block
+        )
+
+        XCTAssertEqual(header?.subject, "你好 café\u{FFFD}")
+    }
 }

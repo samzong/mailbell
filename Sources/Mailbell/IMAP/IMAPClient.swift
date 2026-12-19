@@ -153,10 +153,12 @@ final class IMAPClient {
     /// so a half-open socket cannot hang indefinitely.
     func idle(
         timeout: TimeInterval,
-        onPush: (IdleEvent) -> Bool = { _ in true }
+        onPush: (IdleEvent) -> Bool = { _ in true },
+        onStarted: () -> Void = {}
     ) async throws -> IdleEvent {
         let tag = nextTag()
-        try await enterIdle(tag: tag)
+        let earlyEvent = try await enterIdle(tag: tag, onPush: onPush)
+        onStarted()
 
         let gate = IMAPDoneGate()
         let connection = connection
@@ -181,8 +183,13 @@ final class IMAPClient {
             doneWatchdog.cancel()
         }
 
+        if earlyEvent != nil { await sendDone() }
         return try await readIdleUntilTagged(
-            tag: tag, doneWatchdog: doneWatchdog, onPush: onPush, sendDone: sendDone
+            tag: tag,
+            earlyEvent: earlyEvent,
+            doneWatchdog: doneWatchdog,
+            onPush: onPush,
+            sendDone: sendDone
         )
     }
 
@@ -221,46 +228,6 @@ final class IMAPClient {
     }
 
     // MARK: - Private helpers
-
-    private func enterIdle(tag: String) async throws {
-        try await withInactivityTimeout(commandTimeout) { watchdog in
-            try await connection.send("\(tag) IDLE")
-            let cont = try await connection.readLine()
-            watchdog.touch()
-            guard cont.hasPrefix("+") else {
-                throw IMAPError.unexpected(cont)
-            }
-        }
-    }
-
-    private func readIdleUntilTagged(
-        tag: String,
-        doneWatchdog: IMAPActivityWatchdog,
-        onPush: (IdleEvent) -> Bool,
-        sendDone: @Sendable () async -> Void
-    ) async throws -> IdleEvent {
-        var event: IdleEvent?
-        do {
-            while true {
-                let line = try await connection.readLine()
-                if let pushed = Self.parseIdlePush(line), onPush(pushed) {
-                    event = Self.mergeIdleEvent(current: event, incoming: pushed)
-                    await sendDone()
-                }
-                if line.hasPrefix("\(tag) OK") {
-                    return event ?? .timedOut
-                }
-                if line.hasPrefix("\(tag) NO") || line.hasPrefix("\(tag) BAD") {
-                    throw IMAPError.unexpected(line)
-                }
-            }
-        } catch {
-            if doneWatchdog.isTimedOut {
-                throw IMAPError.timedOut
-            }
-            throw error
-        }
-    }
 
     private func parseFetch(_ firstLine: String, watchdog: IMAPActivityWatchdog) async throws -> MessageHeader? {
         guard let literalSize = IMAPParser.parseLiteralSize(firstLine) else {
@@ -324,6 +291,56 @@ extension IMAPClient {
         }
     }
 
+    /// Returns a change that `onPush` accepted before the `+` continuation, which
+    /// `IDLE` does not repeat.
+    private func enterIdle(tag: String, onPush: (IdleEvent) -> Bool) async throws -> IdleEvent? {
+        try await withInactivityTimeout(commandTimeout) { watchdog in
+            try await connection.send("\(tag) IDLE")
+            var event: IdleEvent?
+            while true {
+                let line = try await connection.readLine()
+                watchdog.touch()
+                if line.hasPrefix("+") { return event }
+                guard line.hasPrefix("* "), !line.uppercased().hasPrefix("* BYE") else {
+                    throw IMAPError.unexpected(line)
+                }
+                if let pushed = Self.parseIdlePush(line), onPush(pushed) {
+                    event = Self.mergeIdleEvent(current: event, incoming: pushed)
+                }
+            }
+        }
+    }
+
+    private func readIdleUntilTagged(
+        tag: String,
+        earlyEvent: IdleEvent?,
+        doneWatchdog: IMAPActivityWatchdog,
+        onPush: (IdleEvent) -> Bool,
+        sendDone: @Sendable () async -> Void
+    ) async throws -> IdleEvent {
+        var event = earlyEvent
+        do {
+            while true {
+                let line = try await connection.readLine()
+                if let pushed = Self.parseIdlePush(line), onPush(pushed) {
+                    event = Self.mergeIdleEvent(current: event, incoming: pushed)
+                    await sendDone()
+                }
+                if line.hasPrefix("\(tag) OK") {
+                    return event ?? .timedOut
+                }
+                if line.hasPrefix("\(tag) NO") || line.hasPrefix("\(tag) BAD") {
+                    throw IMAPError.unexpected(line)
+                }
+            }
+        } catch {
+            if doneWatchdog.isTimedOut {
+                throw IMAPError.timedOut
+            }
+            throw error
+        }
+    }
+
     private static func parseIdlePush(_ line: String) -> IdleEvent? {
         if let exists = IMAPParser.parseUntagged(line, suffix: "EXISTS") {
             return .newMessages(exists: exists)
@@ -342,48 +359,5 @@ extension IMAPClient {
             return incoming
         }
         return current ?? incoming
-    }
-
-    static func classifyAuthFailure(
-        tag: String,
-        line: String,
-        sawSASLErrorChallenge: Bool
-    ) -> IMAPError {
-        if let code = parseResponseCode(after: "\(tag) NO", in: line) {
-            if credentialFailureCodes.contains(code) {
-                return .authFailed(line)
-            }
-            if temporaryAuthFailureCodes.contains(code) {
-                return .authUnavailable(line)
-            }
-        }
-        if line.hasPrefix("\(tag) NO"), sawSASLErrorChallenge {
-            return .authFailed(line)
-        }
-        return .authUnavailable(line)
-    }
-
-    private static let credentialFailureCodes: Set<String> = [
-        "AUTHENTICATIONFAILED",
-        "AUTHORIZATIONFAILED",
-        "EXPIRED"
-    ]
-
-    private static let temporaryAuthFailureCodes: Set<String> = [
-        "UNAVAILABLE",
-        "SERVERBUG",
-        "INUSE",
-        "OVERQUOTA",
-        "LIMIT"
-    ]
-
-    private static func parseResponseCode(after prefix: String, in line: String) -> String? {
-        guard line.hasPrefix(prefix) else { return nil }
-        let rest = line.dropFirst(prefix.count).drop(while: { $0 == " " })
-        guard rest.first == "[" else { return nil }
-        let inside = rest.dropFirst()
-        guard let end = inside.firstIndex(of: "]") else { return nil }
-        let token = inside[..<end].split(separator: " ", maxSplits: 1).first
-        return token.map { String($0).uppercased() }
     }
 }
