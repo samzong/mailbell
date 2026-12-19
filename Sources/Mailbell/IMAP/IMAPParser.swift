@@ -12,7 +12,10 @@ enum IMAPParser {
         let attributes = trailingLine.isEmpty ? firstLine : "\(firstLine) \(trailingLine)"
         let uid = parseNumber(in: attributes, key: "UID") ?? 0
         let thrid = parseToken(in: attributes, key: "X-GM-THRID")
-        let raw = String(bytes: headerBlock, encoding: .utf8) ?? ""
+        // Lossy on purpose: invalid bytes become U+FFFD, so one of them does not
+        // cost the sender and subject.
+        // swiftlint:disable:next optional_data_string_conversion
+        let raw = String(decoding: headerBlock, as: UTF8.self)
         let fields = parseHeaderFields(raw)
 
         return MessageHeader(

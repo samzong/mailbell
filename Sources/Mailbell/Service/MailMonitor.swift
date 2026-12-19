@@ -151,7 +151,7 @@ final class MailMonitor: @unchecked Sendable {
         }
     }
 
-    private func runSession(generation: Int, onConnected: () -> Void) async throws {
+    private func runSession(generation: Int, onIdle: () -> Void) async throws {
         notifyStatus(.connecting, generation: generation)
         let accessToken = try await tokenProvider.validAccessToken()
         guard runState.isCurrent(generation) else { return }
@@ -188,9 +188,8 @@ final class MailMonitor: @unchecked Sendable {
 
         reconcileCheckpoint(mailbox: mailbox)
         let inbox = InboxTracker(mailbox: mailbox)
-        onConnected()
         notifyStatus(.connected, generation: generation)
-        try await idleLoop(client: client, inbox: inbox, generation: generation)
+        try await idleLoop(client: client, inbox: inbox, generation: generation, onIdle: onIdle)
     }
 
     private func authenticateWithSingleRefresh(

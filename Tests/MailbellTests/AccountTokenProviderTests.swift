@@ -190,6 +190,95 @@ final class AccountTokenProviderTests: XCTestCase {
         XCTAssertEqual(persisted?.accessToken, "new-signin-access")
         XCTAssertEqual(persisted?.refreshToken, "new-signin-refresh")
     }
+
+    func testFailedLegacyUpgradeStillRefreshesSession() async throws {
+        let (backend, store) = try makeLegacySession()
+        backend.failNextSet = true
+        let provider = makeProvider(store: store)
+
+        let token = try await provider.validAccessToken()
+
+        XCTAssertEqual(token, "fresh-access")
+        XCTAssertEqual(try store.loadTokens()?.accessToken, "fresh-access")
+        XCTAssertEqual(try store.loadTokens()?.refreshToken, "legacy-refresh")
+        XCTAssertEqual(backend.keyKinds, ["session"])
+    }
+
+    func testLegacySessionSurvivesKeychainWritesThatKeepFailing() async throws {
+        let (backend, store) = try makeLegacySession()
+        backend.failEverySet = true
+        let provider = makeProvider(store: store)
+
+        do {
+            _ = try await provider.validAccessToken()
+            XCTFail("Expected the Keychain error")
+        } catch {
+            XCTAssertEqual(error as? Keychain.KeychainError, .unexpectedStatus(errSecIO))
+        }
+        XCTAssertEqual(backend.keyKinds, ["refreshToken"])
+    }
+
+    func testRemovingAccountDuringLegacyRefreshDoesNotRestoreSession() async throws {
+        let (backend, store) = try makeLegacySession()
+        backend.failNextSet = true
+        let gate = AsyncGate()
+        let provider = makeProvider(store: store, gate: gate)
+
+        let refreshTask = Task { try await provider.validAccessToken() }
+        await gate.waitUntilEntered()
+        store.clear()
+        await gate.release()
+
+        let result = await refreshTask.result
+        XCTAssertThrowsError(try result.get())
+        XCTAssertEqual(backend.keyKinds, [])
+    }
+
+    func testSignInDuringLegacyRefreshWins() async throws {
+        let (backend, store) = try makeLegacySession()
+        backend.failNextSet = true
+        let gate = AsyncGate()
+        let provider = makeProvider(store: store, gate: gate)
+
+        let refreshTask = Task { try await provider.validAccessToken() }
+        await gate.waitUntilEntered()
+        try store.save(tokens: GoogleTokens(
+            accessToken: "new-signin-access",
+            refreshToken: "new-signin-refresh",
+            expiresAt: Date().addingTimeInterval(3600)
+        ))
+        await gate.release()
+
+        let token = try await refreshTask.value
+        XCTAssertEqual(token, "new-signin-access")
+        XCTAssertEqual(try store.loadTokens()?.refreshToken, "new-signin-refresh")
+        XCTAssertEqual(backend.keyKinds, ["session"])
+    }
+
+    /// A session stored only as the legacy per-account refresh token.
+    private func makeLegacySession() throws -> (TestMemoryKeychain, TokenStore) {
+        let backend = TestMemoryKeychain()
+        let accountID = UUID()
+        try backend.client.set("legacy-refresh", "mailbell.account.\(accountID.uuidString).gmail.refreshToken")
+        return (backend, TokenStore(accountID: accountID, keychain: backend.client))
+    }
+
+    private func makeProvider(store: TokenStore, gate: AsyncGate? = nil) -> AccountTokenProvider {
+        AccountTokenProvider(
+            accountID: UUID(),
+            providerID: .gmail,
+            config: OAuthConfig(clientID: "cid", clientSecret: nil),
+            tokenStore: store,
+            refreshOperation: { refreshToken in
+                await gate?.wait()
+                return GoogleTokens(
+                    accessToken: "fresh-access",
+                    refreshToken: refreshToken,
+                    expiresAt: Date().addingTimeInterval(3600)
+                )
+            }
+        )
+    }
 }
 
 final class AtomicCounter: @unchecked Sendable {
@@ -208,11 +297,24 @@ final class AtomicCounter: @unchecked Sendable {
 final class TestMemoryKeychain: @unchecked Sendable {
     private let lock = NSLock()
     private var storage: [String: String] = [:]
+    var failNextSet = false
+    var failEverySet = false
+
+    /// The last component of each stored key, such as `session` or `refreshToken`.
+    var keyKinds: [String] {
+        lock.withLock { storage.keys.sorted().compactMap { $0.split(separator: ".").last.map(String.init) } }
+    }
 
     var client: KeychainClient {
         KeychainClient(
             set: { [self] value, account in
-                lock.withLock { storage[account] = value }
+                try lock.withLock {
+                    if failNextSet || failEverySet {
+                        failNextSet = false
+                        throw Keychain.KeychainError.unexpectedStatus(errSecIO)
+                    }
+                    storage[account] = value
+                }
             },
             get: { [self] account in
                 lock.withLock { storage[account] }

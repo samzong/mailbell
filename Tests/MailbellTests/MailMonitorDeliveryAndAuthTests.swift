@@ -161,6 +161,50 @@ final class MailMonitorDeliveryAndAuthTests: XCTestCase {
         XCTAssertEqual(updated.storedUIDValidity, 0)
         XCTAssertEqual(updated.lastSeenUID, 0)
     }
+
+    func testArrivalBeforeIdleContinuationIsFetched() async throws {
+        let (defaults, cleanup) = makeIsolatedDefaults()
+        defer { cleanup() }
+        let account = MailAccount(providerID: .gmail, email: "early@example.com")
+        seedCheckpoint(accountID: account.id, defaults: defaults, uidValidity: 10, lastSeenUID: 9)
+        let connection = HoldingScriptedConnection(
+            lines: Self.uid9AlreadySeenLines.dropLast() + ["* 10 EXISTS", "+ idling"]
+        )
+        let monitor = MailMonitor(
+            account: account,
+            config: OAuthConfig(clientID: "cid", clientSecret: nil),
+            userDefaults: defaults,
+            tokenProvider: try makeValidTokenProvider(account: account),
+            clientFactory: { IMAPClient(connection: connection) },
+            idleTimeoutProvider: { 300 },
+            backoffDelayProvider: { _ in 0.01 },
+            notifier: { _, _ in .posted }
+        )
+        monitor.start()
+        defer { monitor.stop() }
+
+        await waitUntil { connection.sentLines.contains("DONE\r\n") }
+        connection.pushLine("A0004 OK IDLE terminated")
+        await waitUntil { connection.sentLines.contains { $0.hasPrefix("A0005 UID FETCH 10:*") } }
+
+        XCTAssertEqual(
+            connection.sentLines.dropFirst(3).map { String($0.prefix(20)) },
+            ["A0004 IDLE", "DONE\r\n", "A0005 UID FETCH 10:*"]
+        )
+    }
+
+    func testBackoffGrowsUntilServerAcceptsIdle() async throws {
+        let refused = Array(Self.uid9AlreadySeenLines.prefix(6)) + ["A0003 NO [OVERQUOTA] Bandwidth limit exceeded"]
+        let refusedCaps = try await backoffCaps(count: 3, lines: refused)
+        XCTAssertEqual(refusedCaps, [1, 2, 4])
+
+        let refusedIdle = Array(Self.uid9AlreadySeenLines.dropLast()) + ["A0004 NO IDLE refused"]
+        let refusedIdleCaps = try await backoffCaps(count: 3, lines: refusedIdle)
+        XCTAssertEqual(refusedIdleCaps, [1, 2, 4])
+
+        let droppedCaps = try await backoffCaps(count: 3, lines: Self.uid9AlreadySeenLines + ["A0004 NO dropped"])
+        XCTAssertEqual(droppedCaps, [1, 1, 1])
+    }
 }
 
 private extension MailMonitorDeliveryAndAuthTests {
@@ -203,6 +247,32 @@ private extension MailMonitorDeliveryAndAuthTests {
         "A0003 OK UID FETCH completed",
         "+ idling"
     ]
+
+    /// The first `count` backoff caps when every connection replays `lines`.
+    func backoffCaps(count: Int, lines: [String]) async throws -> [TimeInterval] {
+        let (defaults, cleanup) = makeIsolatedDefaults()
+        defer { cleanup() }
+        let account = MailAccount(providerID: .gmail, email: "backoff@example.com")
+        seedCheckpoint(accountID: account.id, defaults: defaults, uidValidity: 10, lastSeenUID: 8)
+        let caps = BackoffCapRecorder()
+        let monitor = MailMonitor(
+            account: account,
+            config: OAuthConfig(clientID: "cid", clientSecret: nil),
+            userDefaults: defaults,
+            tokenProvider: try makeValidTokenProvider(account: account),
+            clientFactory: { IMAPClient(connection: HoldingScriptedConnection(lines: lines)) },
+            idleTimeoutProvider: { 300 },
+            backoffDelayProvider: { cap in
+                caps.record(cap)
+                return 0.001
+            },
+            notifier: { _, _ in .posted }
+        )
+        monitor.start()
+        defer { monitor.stop() }
+        await waitUntil { caps.values.count >= count }
+        return Array(caps.values.prefix(count))
+    }
 
     func makeIsolatedDefaults() -> (UserDefaults, () -> Void) {
         let suiteName = "mailbell.MailMonitorDeliveryAndAuthTests.\(UUID().uuidString)"
@@ -268,5 +338,18 @@ private final class DeliveredUIDRecorder: @unchecked Sendable {
 
     func record(_ uid: Int) {
         lock.withLock { values.append(uid) }
+    }
+}
+
+private final class BackoffCapRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var recorded: [TimeInterval] = []
+
+    var values: [TimeInterval] {
+        lock.withLock { recorded }
+    }
+
+    func record(_ cap: TimeInterval) {
+        lock.withLock { recorded.append(cap) }
     }
 }

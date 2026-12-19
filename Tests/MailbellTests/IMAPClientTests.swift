@@ -75,6 +75,31 @@ final class IMAPClientTests: XCTestCase {
         XCTAssertEqual(connection.sentLines, ["A0001 UID SEARCH RETURN (COUNT) UNSEEN"])
     }
 
+    func testIdleAcceptsUntaggedResponseBeforeContinuation() async throws {
+        let connection = ScriptedIMAPConnection(lines: [
+            "* 15 EXISTS",
+            "+ idling",
+            "A0001 OK IDLE terminated"
+        ])
+        let client = IMAPClient(connection: connection)
+
+        let event = try await client.idle(timeout: 60)
+
+        XCTAssertEqual(event, .newMessages(exists: 15))
+        XCTAssertEqual(connection.sentLines, ["A0001 IDLE", "DONE\r\n"])
+    }
+
+    func testIdleFailsOnByeBeforeContinuation() async {
+        let client = IMAPClient(connection: ScriptedIMAPConnection(lines: ["* BYE shutting down", "+ idling"]))
+
+        do {
+            _ = try await client.idle(timeout: 60)
+            XCTFail("Expected idle to fail")
+        } catch {
+            XCTAssertEqual(error as? IMAPClient.IMAPError, .unexpected("* BYE shutting down"))
+        }
+    }
+
     func testIdleTimesOutWhenDoneResponseNeverArrives() async {
         let connection = StallingIMAPConnection(initialLines: ["+ idling"])
         let client = IMAPClient(
