@@ -297,8 +297,10 @@ extension AccountSupervisor {
             monitor.updatePreferences(badgeMode: badgeMode, muteNotifications: muteNotifications)
         }
         if unmuted {
-            for account in accounts where monitors[account.id] == nil {
-                var checkpoint = CheckpointStore(accountID: account.id, userDefaults: userDefaults)
+            // An account this build cannot read gets its checkpoint back when it signs in again.
+            let unwatched = accounts.map(\.id).filter { monitors[$0] == nil } + accountStore.unreadableAccountIDs()
+            for accountID in unwatched {
+                var checkpoint = CheckpointStore(accountID: accountID, userDefaults: userDefaults)
                 checkpoint.mutedUntil = Date()
             }
         }

@@ -26,6 +26,44 @@ final class MuteNotificationsTests: XCTestCase {
         XCTAssertEqual(relaunched.lastSeenUID, 102)
     }
 
+    /// Signing in again gives the account its stored id and checkpoint back.
+    @MainActor
+    func testUnmutingCoversAccountThisBuildCannotRead() async throws {
+        let fixture = try makeFixture()
+        let store = AccountStore(userDefaults: fixture.defaults, migrateLegacySecrets: false)
+        store.saveAccounts([fixture.account])
+        let data = try XCTUnwrap(fixture.defaults.data(forKey: "mailbell.accounts"))
+        var stored = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [[String: Any]])
+        stored[0]["createdAt"] = "not a date"
+        try fixture.defaults.set(JSONSerialization.data(withJSONObject: stored), forKey: "mailbell.accounts")
+        let supervisor = AccountSupervisor(
+            configProvider: { OAuthConfig(clientID: "cid", clientSecret: nil) },
+            accountStore: store,
+            userDefaults: fixture.defaults,
+            muteNotifications: true
+        )
+        defer { supervisor.reconnectAllTask?.cancel() }
+        XCTAssertEqual(supervisor.accounts, [])
+
+        supervisor.updatePreferences(badgeMode: .off, muteNotifications: false)
+
+        XCTAssertEqual(store.unreadableAccountID(providerID: .gmail, email: fixture.account.email), fixture.account.id)
+        let idle = expectation(description: "caught up")
+        let connection = HoldingScriptedConnection(
+            lines: Self.examineLines(uidNext: 103)
+                + Self.fetchLines(uid: 101, receivedAt: Date().addingTimeInterval(-60))
+                + Self.fetchLines(uid: 102, receivedAt: Date().addingTimeInterval(60))
+                + ["A0003 OK UID FETCH completed", "+ idling"],
+            onSend: { if $0.hasSuffix(" IDLE") { idle.fulfill() } }
+        )
+        let recovered = fixture.makeMonitor(muted: false, connection: connection)
+        recovered.start()
+        defer { recovered.stop() }
+        await fulfillment(of: [idle], timeout: 3)
+
+        XCTAssertEqual(fixture.notified.values, [102])
+    }
+
     func testMutedPeriodEndsAfterFirstFetch() async throws {
         let fixture = try makeFixture()
         let mutedIdle = expectation(description: "muted IDLE")

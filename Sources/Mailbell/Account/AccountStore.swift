@@ -61,6 +61,16 @@ final class AccountStore {
         }.first
     }
 
+    /// The ids of stored accounts this build cannot read but can sign in to
+    /// again. Signing in reuses their checkpoints, so those must stay current.
+    func unreadableAccountIDs() -> [UUID] {
+        unreadableEntries().compactMap { entry in
+            guard let fields = entry as? [String: Any],
+                  (fields["providerID"] as? String).flatMap(MailProviderID.init(rawValue:)) != nil else { return nil }
+            return Self.storedID(of: entry)
+        }
+    }
+
     /// Stored accounts this build cannot decode, such as ones a newer version
     /// wrote. Saving keeps each one unless an account with its id is saved.
     private func unreadableEntries() -> [Any] {
