@@ -138,4 +138,45 @@ final class WebmailTests: XCTestCase {
         XCTAssertTrue(ChromeProfileStore.profileExists(directory: "Default", homeDirectory: home))
         XCTAssertFalse(ChromeProfileStore.profileExists(directory: "Profile 9", homeDirectory: home))
     }
+
+    func testSelectingBrowserKeepsChromeProfileOnlyForChrome() {
+        let current = BrowserRegistry.preference(for: Self.chrome, chromeProfileDirectory: "Profile 2")
+        func select(_ id: String) -> WebmailOpenPreference? {
+            AccountWebmailSettingsView.preference(
+                selectingBrowser: id, current: current, browsers: [.systemDefault, Self.chrome, Self.safari])
+        }
+
+        XCTAssertEqual(select(Self.chrome.id), current)
+        XCTAssertEqual(select(Self.safari.id)?.browser, BrowserRegistry.preference(
+            for: Self.safari, chromeProfileDirectory: nil)?.browser)
+        XCTAssertNil(select(Self.safari.id)?.chromeProfileDirectory)
+        XCTAssertNil(select(BrowserCandidate.systemDefaultID))
+    }
+
+    func testSelectingChromeProfileUpdatesAndClearsDirectory() {
+        let current = BrowserRegistry.preference(for: Self.chrome, chromeProfileDirectory: "Default")
+        func select(_ directory: String) -> WebmailOpenPreference? {
+            AccountWebmailSettingsView.preference(
+                selectingChromeProfile: directory, current: current, browsers: [.systemDefault, Self.chrome])
+        }
+
+        XCTAssertEqual(select("Profile 2")?.chromeProfileDirectory, "Profile 2")
+        XCTAssertEqual(select("")?.browser, current?.browser)
+        XCTAssertNil(select("")?.chromeProfileDirectory)
+    }
+
+    private static let chrome = BrowserCandidate(
+        id: BrowserRegistry.chromeBundleID,
+        displayName: "Google Chrome",
+        bundleIdentifier: BrowserRegistry.chromeBundleID,
+        appURL: URL(fileURLWithPath: "/Applications/Google Chrome.app"),
+        supportsChromeProfiles: true
+    )
+    private static let safari = BrowserCandidate(
+        id: "com.apple.Safari",
+        displayName: "Safari",
+        bundleIdentifier: "com.apple.Safari",
+        appURL: URL(fileURLWithPath: "/Applications/Safari.app"),
+        supportsChromeProfiles: false
+    )
 }

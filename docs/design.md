@@ -172,7 +172,7 @@ Each account owns:
 
 ## Webmail Opening
 
-Each account can choose how Gmail opens: system default browser, a selected installed browser, or Google Chrome with an optional profile directory. Notification clicks and per-account `Open Gmail` in Settings use the same opener path. Notification clicks use Gmail thread links when IMAP provides `X-GM-THRID`; manual `Open Gmail` still opens generic Gmail Web. Mailbell does not include `authuser` in v1.
+Each account can choose how Gmail opens: system default browser, a selected installed browser, or Google Chrome with an optional profile directory. Notification clicks and per-account `Open Gmail` in Settings use the same opener path, passing `?authuser=<encoded-email>` so multi-account browser sessions open the right Gmail inbox (falling back to generic Gmail Web when no email is available). Notification clicks append `#inbox/<threadHex>` when IMAP provides `X-GM-THRID`.
 
 See [Browser and Profile Routing Design](browser-profile-routing.md) for Chrome profile discovery, fallback behavior, and deferred work.
 
@@ -203,8 +203,8 @@ Use AppKit only where SwiftUI does not cover the needed menu bar, settings, logi
 - **OAuth publishing:** External + In production + Unverified for private use; Workspace Internal if available. Solves the 7-day token expiry without CASA. See Token Lifecycle.
 - **Notification scope:** `INBOX` for the first release. Gmail's category tabs (Primary/Social/Promotions/...) are not separate IMAP folders, so a "Primary only" filter is not achievable over IMAP and would require the Gmail API. Revisit only if category filtering becomes a requirement.
 - **Accounts:** account collection with one runtime per enabled account. First implemented provider is Gmail.
-- **Browser:** per-account Webmail open preference (system default, selected browser, optional Chrome profile). Generic Gmail Web URL only.
-- **Deep link:** notification clicks use Gmail thread links when `X-GM-THRID` is available. Manual account actions still open generic Gmail Webmail.
+- **Browser:** per-account Webmail open preference (system default, selected browser, optional Chrome profile), with `?authuser=<encoded-email>` for multi-account browser sessions.
+- **Deep link:** notification clicks open `?authuser=<encoded-email>#inbox/<threadHex>` when `X-GM-THRID` is available; manual `Open Gmail` opens `?authuser=<encoded-email>#inbox`.
 
 ## Open Questions
 

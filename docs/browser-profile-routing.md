@@ -19,7 +19,7 @@ The current implementation stores an optional Webmail opening preference on each
 - `nil` preference means system default browser.
 - `.application(bundleIdentifier:appPath:)` stores the selected browser bundle identifier and its current app path.
 - `chromeProfileDirectory` stores an optional Chrome profile directory name such as `Default` or `Profile 2`.
-- `GmailProvider.webmailURL` remains `https://mail.google.com/`; notification URLs use Gmail thread links when IMAP provides `X-GM-THRID`.
+- `GmailProvider.webmailURL(for:)` builds `https://mail.google.com/mail/u/0/?authuser=<encoded-email>#inbox` (falling back to `https://mail.google.com/` when no email is present); notification URLs append `/<threadHex>` when IMAP provides `X-GM-THRID`.
 - Notification payloads include both `webmailURL` and `accountID`.
 - Notification clicks route through the account-aware Webmail opener when the app can resolve the account.
 - If account lookup fails, old notifications still fall back to the stored `webmailURL`.
@@ -41,7 +41,6 @@ Known limitation: the opener currently trusts the stored `appPath`. If the selec
 - No mailbox UI, message reading, reply, archive, label, or compose flow.
 - No browser cookie inspection.
 - No attempt to infer which browser profile is signed in to which Gmail account.
-- No Gmail `authuser` routing in v1.
 - No Safari profile support in v1.
 - No Arc Space/Profile support in v1.
 - No custom user-data-dir creation or profile management.
@@ -181,7 +180,7 @@ Cases:
 
 ```text
 --profile-directory=<saved profile directory>
-https://mail.google.com/
+<account Gmail URL>
 ```
 
 The executable path is derived from the selected app path:
@@ -306,7 +305,7 @@ Manual on macOS:
 - selecting Chrome `Profile 2` opens Gmail in that profile
 - deleting or renaming the selected Chrome profile shows an account warning and falls back safely
 - notification click uses the account's configured browser/profile
-- `Open Gmail` account action uses the same account browser/profile preference with the generic Gmail URL
+- `Open Gmail` account action uses the same account browser/profile preference and opens that account's Inbox
 
 Gate:
 
@@ -328,7 +327,6 @@ For notification click behavior, verify with a bundled app, not only `swift run`
 ## Deferred Work
 
 - Resolve selected browser app moves/reinstalls by bundle identifier before falling back to the system default browser.
-- Gmail `authuser` URL support.
 - Gmail message-level deep links inside a thread.
 - Safari profile support.
 - Arc Space/Profile support.

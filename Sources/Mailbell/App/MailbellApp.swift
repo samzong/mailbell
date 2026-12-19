@@ -47,9 +47,7 @@ struct MenuContent: View {
         Divider()
 
         if #available(macOS 14.0, *) {
-            SettingsLink {
-                Text("Settings…")
-            }
+            OpenSettingsButton()
         } else {
             Button("Settings…") { Self.openSettingsLegacy() }
         }
@@ -57,10 +55,26 @@ struct MenuContent: View {
         Button("Quit Mailbell") { appState.quit() }
     }
 
-    /// Fallback for macOS 13, where `SettingsLink` is unavailable.
+    static func bringSettingsWindowToFront() {
+        NSApp.activate(ignoringOtherApps: true)
+        DispatchQueue.main.async {
+            NSApp.activate(ignoringOtherApps: true)
+            for window in NSApp.windows
+                where window.level == .normal && window.canBecomeKey && (window.isVisible || window.isMiniaturized) {
+                if window.isMiniaturized {
+                    window.deminiaturize(nil)
+                }
+                window.makeKeyAndOrderFront(nil)
+                window.orderFrontRegardless()
+            }
+        }
+    }
+
+    /// Fallback for macOS 13, where `openSettings` environment action is unavailable.
     private static func openSettingsLegacy() {
         NSApp.activate(ignoringOtherApps: true)
         NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
+        bringSettingsWindowToFront()
     }
 
     private static func accountSummary(for states: [AccountRuntimeState]) -> String {
@@ -78,9 +92,24 @@ struct MenuContent: View {
     }
 }
 
+@available(macOS 14.0, *)
+private struct OpenSettingsButton: View {
+    @Environment(\.openSettings) private var openSettings
+
+    var body: some View {
+        Button("Settings…") {
+            NSApp.activate(ignoringOtherApps: true)
+            openSettings()
+            MenuContent.bringSettingsWindowToFront()
+        }
+    }
+}
+
 struct SettingsView: View {
     @ObservedObject var appState: AppState
     @State private var launchAtLogin = LoginItem.isEnabled
+    @State private var browsers: [BrowserCandidate] = []
+    @State private var chromeProfiles: [ChromeProfileCandidate] = []
 
     var body: some View {
         TabView {
@@ -100,6 +129,8 @@ struct SettingsView: View {
         .frame(width: 640)
         .frame(minHeight: 430)
         .onAppear {
+            browsers = BrowserRegistry.browsers()
+            chromeProfiles = ChromeProfileStore.loadProfiles()
             // Accessory apps have no Dock icon; make sure the window comes forward.
             NSApp.activate(ignoringOtherApps: true)
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
@@ -200,7 +231,12 @@ struct SettingsView: View {
                     .fixedSize()
             }
 
-            AccountWebmailSettingsView(appState: appState, accountState: state)
+            AccountWebmailSettingsView(
+                appState: appState,
+                accountState: state,
+                browsers: browsers,
+                chromeProfiles: chromeProfiles
+            )
 
             if let error = state.lastError {
                 accountErrorLabel(error)
