@@ -150,8 +150,12 @@ extension AccountSupervisor {
         scheduleReconnectAll(debounceNanoseconds: 0)
     }
 
-    /// Coalesces overlapping reconnect triggers (wake + multi-event VPN/Wi-Fi
-    /// path updates) into one linear staggered pass across enabled accounts.
+    private static func staggerAccountStart(at index: Int) async throws {
+        guard index >= 2 else { return }
+        let delay = defaultStaggerStepNanoseconds + UInt64.random(in: defaultStaggerJitterRange)
+        try await Task.sleep(nanoseconds: delay)
+    }
+
     func scheduleReconnectAll(debounceNanoseconds: UInt64) {
         let enabledAccountIDs = accounts.filter(\.isEnabled).map(\.id)
         reconnectAllTask?.cancel()
@@ -170,14 +174,10 @@ extension AccountSupervisor {
                 }
             }
             for (index, accountID) in enabledAccountIDs.enumerated() {
-                if index > 0 {
-                    let delay = Self.defaultStaggerStepNanoseconds
-                        + UInt64.random(in: Self.defaultStaggerJitterRange)
-                    do {
-                        try await Task.sleep(nanoseconds: delay)
-                    } catch {
-                        return
-                    }
+                do {
+                    try await Self.staggerAccountStart(at: index)
+                } catch {
+                    return
                 }
                 guard !Task.isCancelled else { return }
                 self?.reconnectIfSessionExists(accountID: accountID)
@@ -186,8 +186,6 @@ extension AccountSupervisor {
         publish()
     }
 
-    /// Starts enabled accounts with linear stagger after the first account so
-    /// launching with 8-10 accounts does not create a simultaneous TLS burst.
     func startEnabledAccounts() {
         let enabledAccounts = accounts.filter(\.isEnabled)
         reconnectAllTask?.cancel()
@@ -207,11 +205,9 @@ extension AccountSupervisor {
         guard !remainingIDs.isEmpty else { return }
 
         reconnectAllTask = Task { @MainActor [weak self, remainingIDs] in
-            for accountID in remainingIDs {
-                let delay = Self.defaultStaggerStepNanoseconds
-                    + UInt64.random(in: Self.defaultStaggerJitterRange)
+            for (offset, accountID) in remainingIDs.enumerated() {
                 do {
-                    try await Task.sleep(nanoseconds: delay)
+                    try await Self.staggerAccountStart(at: offset + 1)
                 } catch {
                     return
                 }
