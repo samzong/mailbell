@@ -265,7 +265,10 @@ final class AccountSupervisor {
             config: config,
             userDefaults: userDefaults,
             badgeMode: badgeMode,
-            muteNotifications: muteNotifications
+            muteNotifications: muteNotifications,
+            notifier: { @MainActor [weak self] header, account in
+                await NotificationManager.shared.notify(header, account: account, accounts: self?.accounts ?? [])
+            }
         )
         monitor.delegate = self
         monitors[account.id] = monitor

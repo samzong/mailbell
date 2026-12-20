@@ -3,47 +3,25 @@ import UserNotifications
 import XCTest
 
 final class NotificationAuthorizationStateTests: XCTestCase {
-    func testUnbundledStateCannotPostAlerts() {
-        XCTAssertFalse(NotificationAuthorizationState.unbundled.canPostAlert)
+    func testUnbundledStateCannotSubmit() {
+        XCTAssertFalse(NotificationAuthorizationState.unbundled.canSubmit)
         XCTAssertEqual(NotificationAuthorizationState.unbundled.summary, "Unavailable outside app bundle")
     }
 
-    func testDeniedStateCannotPostAlerts() {
-        let state = NotificationAuthorizationState(
-            isBundled: true,
-            status: .denied,
-            alertSetting: .enabled,
-            soundSetting: .enabled,
-            badgeSetting: .enabled
-        )
-
-        XCTAssertFalse(state.canPostAlert)
+    func testDeniedStateCannotSubmit() {
+        let state = NotificationAuthorizationState(isBundled: true, status: .denied)
+        XCTAssertFalse(state.canSubmit)
         XCTAssertEqual(state.summary, "Denied")
     }
 
-    func testAuthorizedStateRequiresAlerts() {
-        let state = NotificationAuthorizationState(
-            isBundled: true,
-            status: .authorized,
-            alertSetting: .disabled,
-            soundSetting: .enabled,
-            badgeSetting: .enabled
-        )
-
-        XCTAssertFalse(state.canPostAlert)
-        XCTAssertEqual(state.detail, "Notification alerts are disabled for Mailbell.")
+    func testProvisionalAuthorizationAllowsQuietDelivery() {
+        let state = NotificationAuthorizationState(isBundled: true, status: .provisional)
+        XCTAssertTrue(state.canSubmit)
     }
 
-    func testAuthorizedStateCanPostAlerts() {
-        let state = NotificationAuthorizationState(
-            isBundled: true,
-            status: .authorized,
-            alertSetting: .enabled,
-            soundSetting: .disabled,
-            badgeSetting: .enabled
-        )
-
-        XCTAssertTrue(state.canPostAlert)
+    func testAuthorizedStateCanSubmit() {
+        let state = NotificationAuthorizationState(isBundled: true, status: .authorized)
+        XCTAssertTrue(state.canSubmit)
         XCTAssertEqual(state.summary, "Allowed")
     }
 }
