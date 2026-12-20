@@ -8,6 +8,10 @@ enum MonitorStatus: Equatable {
     case reauthRequired
     case error
 
+    var isRefreshing: Bool {
+        self == .connecting || self == .reconnecting
+    }
+
     var menuLabel: String {
         switch self {
         case .signedOut: return "Not connected"
