@@ -36,13 +36,14 @@ struct NotificationAuthorizationState {
 
 enum NotificationPostResult {
     case posted
+    case muted
     case unavailable(String)
     case notAuthorized(NotificationAuthorizationState)
     case failed(String)
 
     var userMessage: String? {
         switch self {
-        case .posted:
+        case .posted, .muted:
             return nil
         case let .unavailable(message):
             return message
@@ -122,6 +123,7 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
             return .notAuthorized(state)
         }
 
+        guard !UserDefaults.standard.bool(forKey: AppState.muteNotificationsKey) else { return .muted }
         return await add(Self.request(for: header, account: account, accounts: accounts))
     }
 
@@ -130,7 +132,13 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     ) -> UNNotificationRequest {
         let content = UNMutableNotificationContent()
         content.title = NotificationText.title(for: header, account: account, accounts: accounts)
-        content.body = NotificationText.singleLine(header.subject)
+        let subject = NotificationText.singleLine(header.subject)
+        if let preview = header.preview, UserDefaults.standard.bool(forKey: MessagePreview.preferenceKey) {
+            content.subtitle = subject
+            content.body = preview
+        } else {
+            content.body = subject
+        }
         if let thread = header.gmThreadId.flatMap({ UInt64($0) }), thread > 0 {
             content.threadIdentifier = "mailbell.\(account.id.uuidString).thread.\(thread)"
         }

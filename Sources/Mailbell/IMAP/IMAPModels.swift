@@ -10,6 +10,7 @@ struct MessageHeader: Identifiable, Equatable {
     /// IMAP `INTERNALDATE`: when Gmail received the message.
     var receivedAt: Date?
     var senderAddress: String?
+    var preview: String?
 
     var id: Int { uid }
 }

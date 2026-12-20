@@ -210,6 +210,10 @@ final class MailMonitor: @unchecked Sendable {
 }
 
 extension MailMonitor {
+    private var previewsEnabled: Bool {
+        userDefaults.bool(forKey: MessagePreview.preferenceKey) && !muteNotifications
+    }
+
     func fetchAndNotify(
         client: IMAPClient,
         inbox: InboxTracker,
@@ -234,20 +238,42 @@ extension MailMonitor {
                 advanceCheckpoint(to: header.uid, accountID: currentAccount.id, uidValidity: uidValidity)
                 continue
             }
-            let result = await notifier(header, currentAccount)
-            // Persist successful delivery even if sleep or reconnect retired this run
-            // while `notify` was awaiting, so wake does not re-notify the same UID.
-            if case .posted = result {
-                advanceCheckpoint(to: header.uid, accountID: currentAccount.id, uidValidity: uidValidity)
-            }
+            try await deliver(header, for: currentAccount, client: client, inbox: inbox, generation: generation)
             guard runState.isCurrent(generation) else { return }
-            delegate?.monitor(currentAccount.id, didNotify: header, result: result)
-            advanceCheckpoint(to: header.uid, accountID: currentAccount.id, uidValidity: uidValidity)
         }
         stateLock.withLock {
             // Keep a newer date set by muting and unmuting during this fetch.
             if mutedUntil != nil, checkpoint.mutedUntil == mutedUntil { checkpoint.mutedUntil = nil }
         }
+    }
+
+    private func deliver(
+        _ header: MessageHeader, for account: MailAccount, client: IMAPClient, inbox: InboxTracker, generation: Int
+    ) async throws {
+        var notification = header
+        var previewError: Error?
+        if previewsEnabled, await NotificationManager.shared.authorizationState().canSubmit {
+            do {
+                notification.preview = try await client.fetchPreview(
+                    uid: header.uid,
+                    isEnabled: { self.previewsEnabled && self.runState.isCurrent(generation) },
+                    onPush: commandPushHandler(inbox: inbox, generation: generation)
+                )
+            } catch {
+                previewError = error
+            }
+        }
+        if runState.isCurrent(generation), !muteNotifications {
+            let result = await notifier(notification, account)
+            if case .posted = result {
+                advanceCheckpoint(to: header.uid, accountID: account.id, uidValidity: inbox.uidValidity)
+            }
+            if runState.isCurrent(generation) {
+                delegate?.monitor(account.id, didNotify: header, result: result)
+                advanceCheckpoint(to: header.uid, accountID: account.id, uidValidity: inbox.uidValidity)
+            }
+        }
+        if let previewError { throw previewError }
     }
 
     func handleRunError(_ error: Error, generation: Int, backoffCap: inout TimeInterval) async -> Bool {

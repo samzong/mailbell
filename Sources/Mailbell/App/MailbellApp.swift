@@ -136,6 +136,7 @@ private struct OpenSettingsButton: View {
 
 struct SettingsView: View {
     @ObservedObject var appState: AppState
+    @AppStorage(MessagePreview.preferenceKey) private var showMessagePreview = false
     @State private var launchAtLogin = LoginItem.isEnabled
     @State private var browsers: [BrowserCandidate] = []
     @State private var chromeProfiles: [ChromeProfileCandidate] = []
@@ -191,6 +192,13 @@ struct SettingsView: View {
                 )
                 .font(.caption)
                 .foregroundStyle(.secondary)
+
+                Divider()
+
+                Toggle("Show message preview", isOn: $showMessagePreview)
+                Text("Show the start of each message in notifications. Previews can appear on the Lock Screen.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
 
                 Divider()
 

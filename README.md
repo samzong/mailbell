@@ -20,7 +20,9 @@ No Apple Developer account is needed: builds are ad-hoc signed for local use. An
 
 Mailbell includes its Google Desktop OAuth client. Open Mailbell, choose `Add Google Account`, and complete the Google browser sign-in flow.
 
-The app requests `https://mail.google.com/`, `openid`, and `email`. The broad Gmail scope is required for Gmail IMAP XOAUTH2; Mailbell still fetches only headers for notifications. If Google shows an unverified-app warning, review it and continue only if you trust this local build.
+The app requests `https://mail.google.com/`, `openid`, and `email`. Gmail IMAP requires the full mail scope. Mailbell fetches only headers by default. If Google shows an unverified-app warning, review it and continue only if you trust this local build.
+
+To show a short excerpt in notifications, turn on **Settings → Behavior → Show message preview**. This setting applies to all accounts. Mailbell reads up to 4 KB from a text part without marking the message as read. If no preview is available, the notification still shows the subject.
 
 For local development, set the OAuth values in the shell environment or create `.env` from `.env.example` before running `make run`, `make install`, or `make dmg`.
 

@@ -25,7 +25,7 @@ Mailbell is a **local notification bridge**, not an email client. It signs in wi
 
 - Menu bar status for one or more Gmail accounts
 - Near-instant new-mail alerts via IMAP IDLE (no content polling loop)
-- Native macOS notifications with sender and subject (headers only)
+- Native macOS notifications with sender, subject, and optional message previews
 - Opens Gmail Web in your chosen browser when you click a notification
 - OAuth tokens stored in the macOS Keychain on your machine
 - No cloud relay service; mail data stays between your Mac and Google
