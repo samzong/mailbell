@@ -17,14 +17,17 @@ enum IMAPParser {
         // swiftlint:disable:next optional_data_string_conversion
         let raw = String(decoding: headerBlock, as: UTF8.self)
         let fields = parseHeaderFields(raw)
+        let from = fields["from"] ?? "Unknown sender"
+        let mailbox = #/(?:"[^"<>]*"[ \t]*|[^"<>,;:]*)<([^<>\s@,;"]+@[a-zA-Z0-9.-]+)>/#
 
         return MessageHeader(
             uid: uid,
-            from: MIMEHeaderDecoder.decode(fields["from"] ?? "Unknown sender"),
+            from: MIMEHeaderDecoder.decode(from),
             subject: MIMEHeaderDecoder.decode(fields["subject"] ?? "(no subject)"),
             date: fields["date"] ?? "",
             gmThreadId: thrid,
-            receivedAt: parseInternalDate(attributes)
+            receivedAt: parseInternalDate(attributes),
+            senderAddress: from.wholeMatch(of: mailbox).map { String($0.1) }
         )
     }
 

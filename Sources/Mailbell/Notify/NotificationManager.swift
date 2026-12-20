@@ -8,22 +8,11 @@ private let notificationAccountIDKey = "accountID"
 struct NotificationAuthorizationState {
     let isBundled: Bool
     let status: UNAuthorizationStatus
-    let alertSetting: UNNotificationSetting
-    let soundSetting: UNNotificationSetting
-    let badgeSetting: UNNotificationSetting
 
-    static let unbundled = NotificationAuthorizationState(
-        isBundled: false,
-        status: .notDetermined,
-        alertSetting: .notSupported,
-        soundSetting: .notSupported,
-        badgeSetting: .notSupported
-    )
+    static let unbundled = NotificationAuthorizationState(isBundled: false, status: .notDetermined)
 
-    var canPostAlert: Bool {
-        guard isBundled else { return false }
-        guard status == .authorized || status == .provisional else { return false }
-        return alertSetting == .enabled || alertSetting == .notSupported
+    var canSubmit: Bool {
+        isBundled && (status == .authorized || status == .provisional)
     }
 
     var summary: String {
@@ -41,10 +30,7 @@ struct NotificationAuthorizationState {
         if status == .notDetermined {
             return "Notification permission has not been requested yet."
         }
-        if !canPostAlert {
-            return "Notification alerts are disabled for Mailbell."
-        }
-        return "Alerts: \(alertSetting.mailbellDescription), Sound: \(soundSetting.mailbellDescription)"
+        return summary
     }
 }
 
@@ -96,13 +82,7 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     func authorizationState() async -> NotificationAuthorizationState {
         guard let notificationCenter else { return .unbundled }
         let settings = await notificationCenter.notificationSettings()
-        return NotificationAuthorizationState(
-            isBundled: true,
-            status: settings.authorizationStatus,
-            alertSetting: settings.alertSetting,
-            soundSetting: settings.soundSetting,
-            badgeSetting: settings.badgeSetting
-        )
+        return NotificationAuthorizationState(isBundled: true, status: settings.authorizationStatus)
     }
 
     func requestAuthorization() async -> NotificationAuthorizationState {
@@ -111,7 +91,7 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
             return .unbundled
         }
         do {
-            let granted = try await notificationCenter.requestAuthorization(options: [.alert, .sound, .badge])
+            let granted = try await notificationCenter.requestAuthorization(options: [.alert, .sound])
             Log.info("Notification authorization granted: \(granted)")
         } catch {
             Log.error("Notification authorization error: \(error.localizedDescription)")
@@ -125,37 +105,46 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
         return await requestAuthorization()
     }
 
-    func notify(_ header: MessageHeader, account: MailAccount) async -> NotificationPostResult {
-        let url = Self.webmailURL(for: header, account: account)
+    func notify(
+        _ header: MessageHeader, account: MailAccount, accounts: [MailAccount] = []
+    ) async -> NotificationPostResult {
         guard isBundled else {
+            let url = Self.webmailURL(for: header, account: account)
             let message = "[notify] \(account.email) \(header.from) - \(header.subject) (\(url.absoluteString))"
             Log.info(message)
             return .unavailable("Notifications unavailable outside app bundle.")
         }
 
         let state = await requestAuthorizationIfNeeded()
-        guard state.canPostAlert else {
+        guard state.canSubmit else {
             let message = state.detail
             Log.error("Notification skipped: \(message)")
             return .notAuthorized(state)
         }
 
+        return await add(Self.request(for: header, account: account, accounts: accounts))
+    }
+
+    static func request(
+        for header: MessageHeader, account: MailAccount, accounts: [MailAccount]
+    ) -> UNNotificationRequest {
         let content = UNMutableNotificationContent()
-        content.title = header.from
-        content.body = header.subject
-        content.subtitle = account.email
+        content.title = NotificationText.title(for: header, account: account, accounts: accounts)
+        content.body = NotificationText.singleLine(header.subject)
+        if let thread = header.gmThreadId.flatMap({ UInt64($0) }), thread > 0 {
+            content.threadIdentifier = "mailbell.\(account.id.uuidString).thread.\(thread)"
+        }
         content.sound = .default
         content.userInfo = [
-            notificationWebmailURLKey: url.absoluteString,
+            notificationWebmailURLKey: webmailURL(for: header, account: account).absoluteString,
             notificationAccountIDKey: account.id.uuidString
         ]
 
-        let request = UNNotificationRequest(
+        return UNNotificationRequest(
             identifier: "mailbell.\(account.id.uuidString).\(header.uid)",
             content: content,
             trigger: nil
         )
-        return await add(request)
     }
 
     private func add(_ request: UNNotificationRequest) async -> NotificationPostResult {
@@ -177,7 +166,7 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
         willPresent _: UNNotification,
         withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
     ) {
-        completionHandler([.banner, .sound])
+        completionHandler([.banner, .list, .sound])
     }
 
     nonisolated func userNotificationCenter(
@@ -216,21 +205,6 @@ private extension UNAuthorizationStatus {
             return "Allowed quietly"
         case .ephemeral:
             return "Allowed temporarily"
-        @unknown default:
-            return "Unknown"
-        }
-    }
-}
-
-private extension UNNotificationSetting {
-    var mailbellDescription: String {
-        switch self {
-        case .notSupported:
-            return "Not supported"
-        case .disabled:
-            return "Disabled"
-        case .enabled:
-            return "Enabled"
         @unknown default:
             return "Unknown"
         }
