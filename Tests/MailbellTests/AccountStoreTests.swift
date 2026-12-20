@@ -91,6 +91,19 @@ final class AccountStoreTests: XCTestCase {
         XCTAssertEqual(try storedAccounts(in: defaults).count, 2)
     }
 
+    func testListsUndecodableAccountsThatCanSignInAgain() throws {
+        let defaults = makeDefaults()
+        let store = AccountStore(userDefaults: defaults, migrateLegacySecrets: false)
+        let accounts = ["a", "b", "c", "d"].map { MailAccount(providerID: .gmail, email: "\($0)@example.com") }
+        store.saveAccounts(accounts)
+        try setStoredValue("not a date", forKey: "createdAt", ofAccountAt: 1, in: defaults)
+        try setStoredValue("unknown", forKey: "providerID", ofAccountAt: 2, in: defaults)
+        try setStoredValue("not a date", forKey: "createdAt", ofAccountAt: 3, in: defaults)
+        try setStoredValue("not an id", forKey: "id", ofAccountAt: 3, in: defaults)
+
+        XCTAssertEqual(store.unreadableAccountIDs(), [accounts[1].id])
+    }
+
     func testUndecodableListDoesNotRerunLegacyMigration() throws {
         let defaults = makeDefaults()
         defaults.set("legacy@example.com", forKey: "mailbell.accountEmail")
