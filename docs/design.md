@@ -187,6 +187,7 @@ See [Browser and Profile Routing Design](browser-profile-routing.md) for Chrome 
 - `SMAppService` for start-at-login.
 - Keychain for secrets.
 - A small IMAP service owns the long-lived network connection.
+- The logo source is `Resources/logo.svg`, with `Resources/logo-small.svg` as a heavier cut for the 16 and 32 px app icons. After a change, export both to PNG at 1024 px and run `make icons`. The menu bar draws the same mark in code (`MenuBarIcon`), as four template images: connected, signed out, connecting, and needs attention.
 
 Use AppKit only where SwiftUI does not cover the needed menu bar, settings, login item, or notification behavior.
 

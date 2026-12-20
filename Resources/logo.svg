@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <title>Mailbell</title>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="#1B2F5E"/>
+  <g fill="#F5B41A">
+    <path d="M512 252A150 150 0 0 1 662 402C662 522 692 582 737 634.5C752 654 741.5 672 722 672H302C282.5 672 272 654 287 634.5C332 582 362 522 362 402A150 150 0 0 1 512 252Z"/>
+    <path d="M443 717H581A70.5 70.5 0 0 1 443 717Z"/>
+  </g>
+  <path d="M242 357L512 552L782 357" fill="none" stroke="#1B2F5E" stroke-width="39" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
