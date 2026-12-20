@@ -13,15 +13,17 @@ enum MessagePreview {
         for line in lines {
             if line.hasPrefix(">") || line == "--" || line.hasPrefix("-----Original Message-----")
                 || line.hasPrefix("---------- Forwarded message") || line.hasPrefix("Sent from my ") { break }
-            if line.folding(options: .widthInsensitive, locale: nil).hasSuffix(":") {
-                if line.hasSuffix("wrote:") && line.hasPrefix("On ") || line.contains("@") { break }
-                if let start = reply.suffix(2).lastIndex(where: {
+            let normalized = line.folding(options: .widthInsensitive, locale: nil)
+            if normalized.hasSuffix(":") {
+                let attribution = normalized.hasSuffix("wrote:") || normalized.contains("@")
+                if attribution && line.hasPrefix("On ") { break }
+                if attribution, let start = reply.suffix(2).lastIndex(where: {
                     $0.hasPrefix("On ") || ($0.contains("<") && $0.contains("@") && $0.contains(">"))
                 }) {
                     reply.removeSubrange(start...)
                     break
                 }
-                if line == "wrote:" { break }
+                if normalized == "wrote:" || normalized.contains("@") { break }
             }
             reply.append(line)
         }
@@ -125,9 +127,12 @@ enum MessagePreview {
                   let scalar = UnicodeScalar(code) else { return " " }
             return String(scalar)
         }
+        text = text.replacingOccurrences(of: "&eacute;", with: "é").replacingOccurrences(of: "&Eacute;", with: "É")
         for (entity, value) in [
             ("&nbsp;", " "), ("&quot;", "\""), ("&#39;", "'"), ("&apos;", "'"),
             ("&rsquo;", "’"), ("&mdash;", "—"), ("&hellip;", "…"), ("&zwnj;", ""),
+            ("&ldquo;", "“"), ("&rdquo;", "”"), ("&lsquo;", "‘"), ("&ndash;", "–"),
+            ("&copy;", "©"), ("&reg;", "®"), ("&trade;", "™"), ("&bull;", "•"),
             ("&lt;", "<"), ("&gt;", ">"), ("&amp;", "&")
         ] {
             text = text.replacingOccurrences(of: entity, with: value, options: .caseInsensitive)

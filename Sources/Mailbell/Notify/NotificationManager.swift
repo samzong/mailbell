@@ -107,7 +107,8 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     }
 
     func notify(
-        _ header: MessageHeader, account: MailAccount, accounts: [MailAccount] = []
+        _ header: MessageHeader, account: MailAccount, accounts: [MailAccount] = [],
+        preferences: UserDefaults = .standard
     ) async -> NotificationPostResult {
         guard isBundled else {
             let url = Self.webmailURL(for: header, account: account)
@@ -123,17 +124,17 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
             return .notAuthorized(state)
         }
 
-        guard !UserDefaults.standard.bool(forKey: AppState.muteNotificationsKey) else { return .muted }
-        return await add(Self.request(for: header, account: account, accounts: accounts))
+        guard !preferences.bool(forKey: AppState.muteNotificationsKey) else { return .muted }
+        return await add(Self.request(for: header, account: account, accounts: accounts, preferences: preferences))
     }
 
     static func request(
-        for header: MessageHeader, account: MailAccount, accounts: [MailAccount]
+        for header: MessageHeader, account: MailAccount, accounts: [MailAccount], preferences: UserDefaults = .standard
     ) -> UNNotificationRequest {
         let content = UNMutableNotificationContent()
         content.title = NotificationText.title(for: header, account: account, accounts: accounts)
         let subject = NotificationText.singleLine(header.subject)
-        if let preview = header.preview, UserDefaults.standard.bool(forKey: MessagePreview.preferenceKey) {
+        if let preview = header.preview, preferences.bool(forKey: MessagePreview.preferenceKey) {
             content.subtitle = subject
             content.body = preview
         } else {

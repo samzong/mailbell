@@ -106,7 +106,10 @@ final class IMAPConnection: IMAPClientTransport, @unchecked Sendable {
             if let range = buffer.range(of: Data("\r\n".utf8)) {
                 let lineData = buffer.subdata(in: buffer.startIndex..<range.lowerBound)
                 buffer.removeSubrange(buffer.startIndex..<range.upperBound)
-                return String(bytes: lineData, encoding: .utf8) ?? ""
+                guard let line = String(data: lineData, encoding: .utf8) else {
+                    throw IMAPClient.IMAPError.unexpected("Invalid IMAP response encoding")
+                }
+                return line
             }
             try await fill()
         }

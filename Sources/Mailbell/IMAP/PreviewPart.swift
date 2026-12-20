@@ -8,28 +8,34 @@ struct PreviewPart {
 
     static func readResponse(
         _ first: String, structure: Bool, connection: any IMAPClientTransport
-    ) async throws -> (String, Data?) {
+    ) async throws -> (String, Data?)? {
         var line = first
         var literal: Data?
-        while line.hasSuffix("}"), let size = IMAPParser.parseLiteralSize(line) {
-            let limit = structure ? 65536 - line.utf8.count : MessagePreview.byteLimit
-            guard size >= 0, size <= limit, literal == nil else {
+        var valid = true
+        var remaining = 65536 - first.utf8.count
+        while line.hasSuffix("}") {
+            guard let size = IMAPParser.parseLiteralSize(line), size >= 0, size <= remaining,
+                  structure || (literal == nil && size <= MessagePreview.byteLimit) else {
                 throw IMAPClient.IMAPError.unexpected("Invalid preview size")
             }
             let bytes = try await connection.readBytes(size)
             if structure {
-                guard let value = String(data: bytes, encoding: .utf8), let start = line.lastIndex(of: "{") else {
+                guard let start = line.lastIndex(of: "{") else {
                     throw IMAPClient.IMAPError.unexpected("Invalid MIME metadata")
                 }
-                let escaped = value.replacingOccurrences(of: "\\", with: "\\\\")
+                let value = String(data: bytes, encoding: .utf8)
+                if value == nil { valid = false }
+                let escaped = (value ?? "").replacingOccurrences(of: "\\", with: "\\\\")
                     .replacingOccurrences(of: "\"", with: "\\\"")
                 line.replaceSubrange(start..., with: "\"\(escaped)\"")
             } else {
                 literal = bytes
             }
-            line += try await connection.readLine()
+            let tail = try await connection.readLine()
+            remaining -= size + tail.utf8.count
+            line += tail
         }
-        return (line, literal)
+        return valid ? (line, literal) : nil
     }
 
     static func parse(_ line: String, uid: Int) -> PreviewPart? {

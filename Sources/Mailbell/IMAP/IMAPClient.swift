@@ -248,7 +248,8 @@ final class IMAPClient {
             while true {
                 let line = try await connection.readLine()
                 if line.hasPrefix("\(tag) ") { return line.hasPrefix("\(tag) OK") ? result : nil }
-                if line.hasPrefix("* "), line.contains(" FETCH ("), line.contains("BODY") {
+                if line.hasPrefix("* "), line.uppercased().contains(" FETCH ("),
+                   line.hasSuffix("}") || line.uppercased().contains("BODY") {
                     result = try await PreviewPart.readResponse(
                         line, structure: field == "BODYSTRUCTURE", connection: connection
                     )

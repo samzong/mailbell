@@ -1,6 +1,6 @@
 # Privacy Policy
 
-**Last updated:** December 19, 2026
+**Last updated:** December 20, 2026
 
 Mailbell ("the app") is a macOS menu bar application published by [samzong](https://github.com/samzong). This policy describes what data the app handles and how.
 
@@ -15,7 +15,7 @@ Mailbell runs on your Mac. It connects directly to Google (OAuth and Gmail IMAP)
 - **OAuth tokens** (access and refresh tokens) and optional **OAuth client secret** — stored in the macOS Keychain
 - **Account email addresses**, connection/checkpoint state, and non-secret UI preferences — stored in app preferences (`UserDefaults`)
 - **Message headers** used for notifications: sender, subject, date, and identifiers needed to open the thread in Gmail Web — fetched over IMAP when new mail arrives; not written to a remote Mailbell server
-- **Message previews** are off by default. If you turn them on, Mailbell reads up to 4 KB from a text part of each new message. Mailbell does not save previews. macOS can retain them in Notification Center.
+- **Message previews** are off by default. If you turn them on, Mailbell reads up to 4 KB from a text part of each new message. Mailbell also reads the message structure, which can include attachment names, types, and sizes. Mailbell does not save previews. macOS can retain them in Notification Center.
 - **Inbox counts** for the optional menu bar counter: unread and total message numbers read over IMAP; kept in memory only
 
 ### Sent to Google (by design)
@@ -30,6 +30,7 @@ Google processes this data under [Google's Privacy Policy](https://policies.goog
 - No Mailbell-operated account database or analytics backend
 - No sale of personal data
 - No downloads of email attachments for notifications
+- Mailbell does not upload message bodies or attachments for notifications.
 - No logging of OAuth codes, refresh tokens, client secrets, or raw message bodies in app logs
 
 ## Notifications

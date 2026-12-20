@@ -94,6 +94,73 @@ final class MessagePreviewTests: XCTestCase {
         XCTAssertEqual(MessagePreview.decode(Data(html.utf8), part: part), "Read")
     }
 
+    func testInvalidFilenameDoesNotConsumeTheNextMessage() async throws {
+        let connection = ScriptedIMAPConnection(lines: [
+            #"* 1 FETCH (UID 7 BODYSTRUCTURE ("TEXT" "PLAIN" ("NAME" {1}"#,
+            #" "OTHER" {1}"#, #") NIL NIL "7BIT" 10 1))"#, "A0001 OK done",
+            "* 2 FETCH (UID 8 BODYSTRUCTURE \(plain))", "A0002 OK done",
+            "* 2 FETCH (UID 8 BODY[1]<0> {4}", ")", "A0003 OK done"
+        ], byteChunks: [Data([0xE9]), Data([65]), Data("Yes".utf8).base64EncodedData()])
+        let client = IMAPClient(connection: connection)
+        let first: String?
+        do {
+            first = try await client.fetchPreview(uid: 7, isEnabled: { true }, onPush: { _ in })
+        } catch {
+            return XCTFail("Invalid filename interrupted the batch: \(error)")
+        }
+        let next = try await client.fetchPreview(uid: 8, isEnabled: { true }, onPush: { _ in })
+        XCTAssertNil(first)
+        XCTAssertEqual(next, "Yes")
+    }
+
+    func testMonitorRespectsOptOutAndDeliversSubjectsBeforeReconnect() async throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let account = MailAccount(providerID: .gmail, email: "preview@example.test")
+        let attempts = AtomicCounter()
+        let monitor = MailMonitor(
+            account: account, config: OAuthConfig(clientID: "test", clientSecret: nil), userDefaults: defaults,
+            canSubmitNotification: { true },
+            notifier: { header, _ in
+                attempts.increment()
+                XCTAssertEqual(header.uid, attempts.value)
+                XCTAssertNil(header.preview)
+                XCTAssertEqual(header.subject, "Message \(header.uid)")
+                return header.uid == 4 ? .muted : .posted
+            }
+        )
+        monitor.storedUIDValidity = 1
+        let inbox = InboxTracker(mailbox: MailboxState(uidValidity: 1, uidNext: 5, exists: 4))
+        func deliver(_ ids: [Int]) async throws -> [String] {
+            let headers = ids.map { Data("Subject: Message \($0)\r\n\r\n".utf8) }
+            var lines = zip(ids, headers).flatMap { uid, data in
+                ["* 1 FETCH (UID \(uid) BODY[HEADER.FIELDS (SUBJECT)] {\(data.count)}", ")"]
+            }
+            lines.append("A0001 OK done")
+            let connection = ScriptedIMAPConnection(lines: lines, byteChunks: headers)
+            try await monitor.fetchAndNotify(
+                client: IMAPClient(connection: connection), inbox: inbox, generation: monitor.currentRunGeneration
+            )
+            return connection.sentLines
+        }
+
+        let commands = try await deliver([1])
+        XCTAssertEqual(commands.count, 1)
+        XCTAssertEqual(monitor.lastSeenUID, 1)
+        defaults.set(true, forKey: MessagePreview.preferenceKey)
+        do {
+            _ = try await deliver([2, 3])
+            XCTFail("The disconnected transport must be retired")
+        } catch IMAPConnection.ConnectionError.closed {
+            XCTAssertEqual(monitor.lastSeenUID, 3)
+        }
+        defaults.set(false, forKey: MessagePreview.preferenceKey)
+        _ = try await deliver([4])
+        XCTAssertEqual(attempts.value, 4)
+        XCTAssertEqual(monitor.lastSeenUID, 3)
+    }
+
     private func structure(_ part: String, uid: Int = 7) -> [String] {
         ["* 1 FETCH (UID \(uid) BODYSTRUCTURE \(part))", "A0001 OK done"]
     }

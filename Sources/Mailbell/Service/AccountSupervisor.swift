@@ -261,13 +261,13 @@ final class AccountSupervisor {
             return nil
         }
         let monitor = MailMonitor(
-            account: account,
-            config: config,
-            userDefaults: userDefaults,
-            badgeMode: badgeMode,
-            muteNotifications: muteNotifications,
+            account: account, config: config, userDefaults: userDefaults,
+            badgeMode: badgeMode, muteNotifications: muteNotifications,
             notifier: { @MainActor [weak self] header, account in
-                await NotificationManager.shared.notify(header, account: account, accounts: self?.accounts ?? [])
+                guard let self else { return .muted }
+                return await NotificationManager.shared.notify(
+                    header, account: account, accounts: accounts, preferences: userDefaults
+                )
             }
         )
         monitor.delegate = self
