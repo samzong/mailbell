@@ -351,10 +351,9 @@ extension AccountSupervisor {
 extension AccountSupervisor: MailMonitorDelegate {
     nonisolated func monitor(_ accountID: UUID, didChangeStatus status: MonitorStatus, error: String?) {
         Task { @MainActor [weak self] in
+            if status == .connecting, self?.statuses[accountID] == .reconnecting { return }
             self?.statuses[accountID] = status
-            if status == .reauthRequired || status == .error {
-                self?.inboxCounts[accountID] = nil
-            }
+            if status == .reauthRequired || status == .error { self?.inboxCounts[accountID] = nil }
             if let error {
                 self?.connectionErrors[accountID] = error
             } else if status.clearsLastError {

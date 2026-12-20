@@ -53,8 +53,9 @@ struct MenuContent: View {
                 Button {
                     appState.openGmail(accountID: state.account.id)
                 } label: {
-                    let icon = state.status.isRefreshing ? "arrow.triangle.2.circlepath" : state.status.systemImage
+                    let icon = state.status == .connecting ? "arrow.triangle.2.circlepath" : state.status.systemImage
                     Label(Self.accountRowTitle(for: state), systemImage: icon)
+                        .labelStyle(.titleAndIcon)
                 }
             }
 
@@ -79,7 +80,7 @@ struct MenuContent: View {
         let email = state.account.email
         guard state.account.isEnabled else { return "\(email) · Disabled" }
         let title = state.visibleInboxCount.map { "\(email) (\($0))" } ?? email
-        if state.status == .connected || state.status.isRefreshing { return title }
+        if state.status == .connected || state.status == .connecting { return title }
         return "\(title) · \(state.status.menuLabel)"
     }
 
@@ -111,15 +112,15 @@ struct MenuContent: View {
         guard !enabled.isEmpty else { return "All accounts disabled" }
 
         let connected = enabled.filter { $0.status == .connected }.count
+        let count = "\(connected) of \(enabled.count) connected"
         if status == .reauthRequired || status == .error {
-            return "\(connected) of \(enabled.count) connected · \(status.menuLabel)"
+            return "\(count) · \(status.menuLabel)"
         }
         if connected == enabled.count {
             return connected == 1 ? "1 account connected" : "\(connected) accounts connected"
         }
-        if enabled.contains(where: { $0.status == .reconnecting }) { return "Reconnecting…" }
-        if enabled.contains(where: { $0.status == .connecting }) { return "Refreshing…" }
-        if connected > 0 { return "\(connected) of \(enabled.count) connected" }
+        if enabled.contains(where: { $0.status == .reconnecting }) { return "\(count) · Reconnecting…" }
+        if connected > 0 || enabled.contains(where: { $0.status == .connecting }) { return count }
         return enabled.count == 1 ? "1 account disconnected" : "\(enabled.count) accounts disconnected"
     }
 }
