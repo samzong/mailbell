@@ -9,11 +9,21 @@ enum MessagePreview {
               let text = decodeText(bytes, charset: part.charset) else { return nil }
         let plain = part.subtype == "HTML" ? plainText(text) : text
         let lines = plain.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
-        let reply = lines.prefix { line in
-            !line.hasPrefix(">") && line != "--" && !line.hasPrefix("-----Original Message-----")
-                && !line.hasPrefix("Sent from my ") && !line.hasPrefix("发自我的")
-                && !(line.hasPrefix("On ") && line.hasSuffix("wrote:"))
-                && !line.hasSuffix("写道：") && !line.hasSuffix("写道:")
+        var reply: [String] = []
+        for line in lines {
+            if line.hasPrefix(">") || line == "--" || line.hasPrefix("-----Original Message-----")
+                || line.hasPrefix("---------- Forwarded message") || line.hasPrefix("Sent from my ") { break }
+            if line.folding(options: .widthInsensitive, locale: nil).hasSuffix(":") {
+                if line.hasSuffix("wrote:") && line.hasPrefix("On ") || line.contains("@") { break }
+                if let start = reply.suffix(2).lastIndex(where: {
+                    $0.hasPrefix("On ") || ($0.contains("<") && $0.contains("@") && $0.contains(">"))
+                }) {
+                    reply.removeSubrange(start...)
+                    break
+                }
+                if line == "wrote:" { break }
+            }
+            reply.append(line)
         }
         let preview = NotificationText.singleLine(reply.joined(separator: " "))
         guard !preview.isEmpty else { return nil }
@@ -33,16 +43,17 @@ enum MessagePreview {
                     bytes.append(first)
                     continue
                 }
-                if remaining.first == 13 { remaining = remaining.dropFirst() }
-                if remaining.first == 10 {
-                    remaining = remaining.dropFirst()
-                    continue
+                var tail = remaining.drop(while: { $0 == 32 || $0 == 9 })
+                if tail.first == 13 { tail = tail.dropFirst() }
+                if tail.first == 10 {
+                    remaining = tail.dropFirst()
+                } else if remaining.count >= 2, let hex = String(data: remaining.prefix(2), encoding: .ascii),
+                          let value = UInt8(hex, radix: 16) {
+                    bytes.append(value)
+                    remaining = remaining.dropFirst(2)
+                } else if !remaining.isEmpty {
+                    bytes.append(first)
                 }
-                guard remaining.count >= 2 else { break }
-                guard let hex = String(data: remaining.prefix(2), encoding: .ascii),
-                      let value = UInt8(hex, radix: 16) else { return nil }
-                bytes.append(value)
-                remaining = remaining.dropFirst(2)
             }
             return bytes
         default:
@@ -51,35 +62,42 @@ enum MessagePreview {
     }
 
     private static func decodeText(_ bytes: Data, charset: String) -> String? {
-        let encoding = MIMEHeaderDecoder.stringEncoding(forCharset: charset[...])
+        let declared = MIMEHeaderDecoder.stringEncoding(forCharset: charset[...])
+        let encoding: String.Encoding = declared == .ascii ? .utf8 : declared
         for length in 0...min(3, bytes.count) {
             if let text = String(data: bytes.dropLast(length), encoding: encoding) {
                 return text
             }
         }
-        return nil
+        let firstLine = bytes.prefix { $0 != 10 && $0 != 13 }
+        return String(data: firstLine, encoding: encoding)
     }
 
     private static func plainText(_ html: String) -> String {
         var text = ""
-        let source = html.replacingOccurrences(of: #"(?s)<!--.*?(?:-->|\z)"#, with: "", options: .regularExpression)
-        var remaining = source[...]
+        var remaining = html[...]
         var hidden: String?
         while let start = remaining.firstIndex(of: "<") {
             if hidden == nil { text += remaining[..<start] }
             remaining = remaining[remaining.index(after: start)...]
+            if remaining.hasPrefix("!--") {
+                let end = remaining.range(of: "-->")?.upperBound ?? remaining.endIndex
+                remaining = remaining[end...]
+                continue
+            }
             guard let end = tagEnd(in: remaining) else { return decodeEntities(text) }
             let tag = remaining[..<end].lowercased()
             remaining = remaining[remaining.index(after: end)...]
             let name = tag.prefix { !$0.isWhitespace }
             if let hiddenTag = hidden {
-                if name == "/\(hiddenTag)" { hidden = nil }
+                hidden = name == "/\(hiddenTag)" ? nil : hiddenTag
             } else if ["script", "style", "head"].contains(name) {
                 hidden = String(name)
             } else if name == "blockquote" || tag.contains("gmail_quote") || tag.contains("gmail_signature")
                         || tag.contains("moz-cite-prefix") || tag.contains("divrplyfwdmsg") {
                 return decodeEntities(text)
-            } else if ["br", "br/", "div", "/div", "p", "/p", "li", "/li", "tr", "/tr"].contains(name) {
+            } else if ["br", "br/", "div", "p", "li", "tr", "td", "th", "h1", "h2", "h3", "h4", "h5", "h6"]
+                .contains(name.trimmingCharacters(in: CharacterSet(charactersIn: "/"))) {
                 text += "\n"
             }
         }
@@ -109,6 +127,7 @@ enum MessagePreview {
         }
         for (entity, value) in [
             ("&nbsp;", " "), ("&quot;", "\""), ("&#39;", "'"), ("&apos;", "'"),
+            ("&rsquo;", "’"), ("&mdash;", "—"), ("&hellip;", "…"), ("&zwnj;", ""),
             ("&lt;", "<"), ("&gt;", ">"), ("&amp;", "&")
         ] {
             text = text.replacingOccurrences(of: entity, with: value, options: .caseInsensitive)

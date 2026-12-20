@@ -210,10 +210,6 @@ final class MailMonitor: @unchecked Sendable {
 }
 
 extension MailMonitor {
-    private var previewsEnabled: Bool {
-        userDefaults.bool(forKey: MessagePreview.preferenceKey) && !muteNotifications
-    }
-
     func fetchAndNotify(
         client: IMAPClient,
         inbox: InboxTracker,
@@ -229,34 +225,39 @@ extension MailMonitor {
         guard runState.isCurrent(generation) else { return }
 
         let fresh = headers.filter { $0.uid > currentLastSeen }.sorted { $0.uid < $1.uid }
-        let currentAccount = account
+        var previewError: Error?
         for header in fresh {
             guard runState.isCurrent(generation) else { return }
             guard header.uid > lastSeenUID else { continue }
-            guard !muteNotifications else { return }
+            if muteNotifications { break }
             if header.wasReceived(before: mutedUntil) {
-                advanceCheckpoint(to: header.uid, accountID: currentAccount.id, uidValidity: uidValidity)
+                advanceCheckpoint(to: header.uid, accountID: account.id, uidValidity: uidValidity)
                 continue
             }
-            try await deliver(header, for: currentAccount, client: client, inbox: inbox, generation: generation)
+            await deliver(header, client: client, inbox: inbox, generation: generation, previewError: &previewError)
             guard runState.isCurrent(generation) else { return }
         }
+        if let previewError { throw previewError }
         stateLock.withLock {
-            // Keep a newer date set by muting and unmuting during this fetch.
-            if mutedUntil != nil, checkpoint.mutedUntil == mutedUntil { checkpoint.mutedUntil = nil }
+            guard !muteNotificationsUnlocked, mutedUntil != nil, checkpoint.mutedUntil == mutedUntil else { return }
+            checkpoint.mutedUntil = nil
         }
     }
 
     private func deliver(
-        _ header: MessageHeader, for account: MailAccount, client: IMAPClient, inbox: InboxTracker, generation: Int
-    ) async throws {
+        _ header: MessageHeader, client: IMAPClient, inbox: InboxTracker,
+        generation: Int, previewError: inout Error?
+    ) async {
+        let account = self.account
         var notification = header
-        var previewError: Error?
-        if previewsEnabled, await NotificationManager.shared.authorizationState().canSubmit {
+        func enabled() -> Bool {
+            !muteNotifications && runState.isCurrent(generation)
+                && userDefaults.bool(forKey: MessagePreview.preferenceKey)
+        }
+        if previewError == nil, enabled(), await NotificationManager.shared.requestAuthorizationIfNeeded().canSubmit {
             do {
                 notification.preview = try await client.fetchPreview(
-                    uid: header.uid,
-                    isEnabled: { self.previewsEnabled && self.runState.isCurrent(generation) },
+                    uid: header.uid, isEnabled: enabled,
                     onPush: commandPushHandler(inbox: inbox, generation: generation)
                 )
             } catch {
@@ -273,7 +274,6 @@ extension MailMonitor {
                 advanceCheckpoint(to: header.uid, accountID: account.id, uidValidity: inbox.uidValidity)
             }
         }
-        if let previewError { throw previewError }
     }
 
     func handleRunError(_ error: Error, generation: Int, backoffCap: inout TimeInterval) async -> Bool {

@@ -6,6 +6,32 @@ struct PreviewPart {
     let charset: String
     let encoding: String
 
+    static func readResponse(
+        _ first: String, structure: Bool, connection: any IMAPClientTransport
+    ) async throws -> (String, Data?) {
+        var line = first
+        var literal: Data?
+        while line.hasSuffix("}"), let size = IMAPParser.parseLiteralSize(line) {
+            let limit = structure ? 65536 - line.utf8.count : MessagePreview.byteLimit
+            guard size >= 0, size <= limit, literal == nil else {
+                throw IMAPClient.IMAPError.unexpected("Invalid preview size")
+            }
+            let bytes = try await connection.readBytes(size)
+            if structure {
+                guard let value = String(data: bytes, encoding: .utf8), let start = line.lastIndex(of: "{") else {
+                    throw IMAPClient.IMAPError.unexpected("Invalid MIME metadata")
+                }
+                let escaped = value.replacingOccurrences(of: "\\", with: "\\\\")
+                    .replacingOccurrences(of: "\"", with: "\\\"")
+                line.replaceSubrange(start..., with: "\"\(escaped)\"")
+            } else {
+                literal = bytes
+            }
+            line += try await connection.readLine()
+        }
+        return (line, literal)
+    }
+
     static func parse(_ line: String, uid: Int) -> PreviewPart? {
         attribute("BODYSTRUCTURE", in: line, uid: uid)?.preview(path: [])
     }
@@ -61,9 +87,16 @@ private enum Field {
         if scanner.scanString("\"") != nil {
             scanner.charactersToBeSkipped = nil
             defer { scanner.charactersToBeSkipped = .whitespacesAndNewlines }
-            let text = scanner.scanUpToString("\"") ?? ""
-            guard !text.contains("\\"), scanner.scanString("\"") != nil else { return nil }
-            return .string(text)
+            var text = ""
+            let special = CharacterSet(charactersIn: "\\\"")
+            while !scanner.isAtEnd {
+                text += scanner.scanUpToCharacters(from: special) ?? ""
+                if scanner.scanString("\"") != nil { return .string(text) }
+                guard scanner.scanString("\\") != nil, let next = scanner.scanCharacter(),
+                      next == "\"" || next == "\\" else { return nil }
+                text.append(next)
+            }
+            return nil
         }
         let delimiters = CharacterSet(charactersIn: "()\" ").union(.whitespacesAndNewlines)
         return scanner.scanUpToCharacters(from: delimiters).map { .string($0.uppercased()) }
@@ -77,16 +110,16 @@ private enum Field {
                   let kind = fields[parts.count].text,
                   ["MIXED", "RELATED", "ALTERNATIVE", "SIGNED"].contains(kind),
                   allowsInline(parameters: parts.count + 1, disposition: parts.count + 2) else { return nil }
-            if kind != "ALTERNATIVE" { return first.preview(path: path + [1]) }
+            if kind == "SIGNED" { return first.preview(path: path + [1]) }
             var html: PreviewPart?
             for (index, child) in parts.enumerated() {
                 guard let part = child.preview(path: path + [index + 1]) else { continue }
-                if part.subtype == "PLAIN" { return part }
+                if kind != "ALTERNATIVE" || part.subtype == "PLAIN" { return part }
                 html = part
             }
             return html
         }
-        guard fields.count >= 8, first.text == "TEXT",
+        guard fields.count >= 8, first.text == "TEXT", fields[6].text != "0",
               let subtype = fields[1].text, ["PLAIN", "HTML"].contains(subtype),
               let encoding = fields[5].text,
               ["7BIT", "8BIT", "QUOTED-PRINTABLE", "BASE64"].contains(encoding),

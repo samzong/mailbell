@@ -229,7 +229,6 @@ final class IMAPClient {
 
     func fetchPreview(uid: Int, isEnabled: () -> Bool, onPush: (IdleEvent) -> Void) async throws -> String? {
         guard isEnabled(), let structure = try await previewField("BODYSTRUCTURE", uid: uid, onPush: onPush),
-              structure.literal == nil,
               let part = PreviewPart.parse(structure.line, uid: uid),
               isEnabled() else { return nil }
 
@@ -247,18 +246,12 @@ final class IMAPClient {
             try await connection.send("\(tag) UID FETCH \(uid) (UID \(field))")
             var result: (String, Data?)?
             while true {
-                var line = try await connection.readLine()
+                let line = try await connection.readLine()
                 if line.hasPrefix("\(tag) ") { return line.hasPrefix("\(tag) OK") ? result : nil }
                 if line.hasPrefix("* "), line.contains(" FETCH ("), line.contains("BODY") {
-                    var literal: Data?
-                    while line.hasSuffix("}"), let size = IMAPParser.parseLiteralSize(line) {
-                        guard (0...MessagePreview.byteLimit).contains(size) else {
-                            throw IMAPError.unexpected("Invalid preview size")
-                        }
-                        literal = try await connection.readBytes(size)
-                        line += try await connection.readLine()
-                    }
-                    result = (line, literal)
+                    result = try await PreviewPart.readResponse(
+                        line, structure: field == "BODYSTRUCTURE", connection: connection
+                    )
                 } else if let push = Self.parseIdlePush(line) {
                     onPush(push)
                 }
