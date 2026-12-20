@@ -39,7 +39,7 @@ struct MenuContent: View {
         let menuAccounts = appState.accounts.sorted {
             $0.account.email.localizedCaseInsensitiveCompare($1.account.email) == .orderedAscending
         }
-        Text(Self.accountSummary(for: menuAccounts))
+        Text(Self.accountSummary(for: menuAccounts, status: appState.status))
         if appState.muteNotifications {
             Text("Notifications muted")
         }
@@ -105,12 +105,15 @@ struct MenuContent: View {
         bringSettingsWindowToFront()
     }
 
-    private static func accountSummary(for states: [AccountRuntimeState]) -> String {
+    private static func accountSummary(for states: [AccountRuntimeState], status: MonitorStatus) -> String {
         guard !states.isEmpty else { return "No accounts" }
         let enabled = states.filter(\.account.isEnabled)
         guard !enabled.isEmpty else { return "All accounts disabled" }
 
         let connected = enabled.filter { $0.status == .connected }.count
+        if status == .reauthRequired || status == .error {
+            return "\(connected) of \(enabled.count) connected · \(status.menuLabel)"
+        }
         if connected == enabled.count {
             return connected == 1 ? "1 account connected" : "\(connected) accounts connected"
         }
