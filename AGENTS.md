@@ -84,3 +84,9 @@ For behavior touching notifications, login items, app bundle metadata, or launch
 ## Documentation
 
 `docs/design.md` captures the current product decisions. Treat code as truth when it conflicts with docs, then update the smallest relevant doc section only when the user requested documentation changes or the code change would otherwise leave a false instruction behind.
+
+## Pull Request Screenshots
+
+For every UI change, include before and after screenshots in the PR body. Use the same scenario and sample data for both screenshots. Replace private information with test data before capture.
+
+Use the comparison table in `.github/pull_request_template.md`. Upload the images as GitHub attachments and check that both images render in the PR body. For changes without a UI impact, omit the screenshots section.

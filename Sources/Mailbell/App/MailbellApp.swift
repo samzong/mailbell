@@ -36,13 +36,10 @@ struct MenuContent: View {
     @ObservedObject var appState: AppState
 
     var body: some View {
-        Text(appState.status.menuLabel)
-
-        if appState.accounts.isEmpty {
-            Text("No accounts")
-        } else {
-            Text(Self.accountSummary(for: appState.accounts))
+        let menuAccounts = appState.accounts.sorted {
+            $0.account.email.localizedCaseInsensitiveCompare($1.account.email) == .orderedAscending
         }
+        Text(Self.accountSummary(for: menuAccounts, status: appState.status))
         if appState.muteNotifications {
             Text("Notifications muted")
         }
@@ -52,11 +49,13 @@ struct MenuContent: View {
         if appState.accounts.isEmpty {
             Button("Add Google Account") { appState.addGoogleAccount() }
         } else {
-            ForEach(appState.accounts) { state in
+            ForEach(menuAccounts) { state in
                 Button {
                     appState.openGmail(accountID: state.account.id)
                 } label: {
-                    Label(Self.accountRowTitle(for: state), systemImage: state.status.systemImage)
+                    let icon = state.status == .connecting ? "arrow.triangle.2.circlepath" : state.status.systemImage
+                    Label(Self.accountRowTitle(for: state), systemImage: icon)
+                        .labelStyle(.titleAndIcon)
                 }
             }
 
@@ -81,7 +80,8 @@ struct MenuContent: View {
         let email = state.account.email
         guard state.account.isEnabled else { return "\(email) · Disabled" }
         let title = state.visibleInboxCount.map { "\(email) (\($0))" } ?? email
-        return state.status == .connected ? title : "\(title) · \(state.status.menuLabel)"
+        if state.status == .connected || state.status == .connecting { return title }
+        return "\(title) · \(state.status.menuLabel)"
     }
 
     static func bringSettingsWindowToFront() {
@@ -106,18 +106,22 @@ struct MenuContent: View {
         bringSettingsWindowToFront()
     }
 
-    private static func accountSummary(for states: [AccountRuntimeState]) -> String {
+    private static func accountSummary(for states: [AccountRuntimeState], status: MonitorStatus) -> String {
+        guard !states.isEmpty else { return "No accounts" }
         let enabled = states.filter(\.account.isEnabled)
         guard !enabled.isEmpty else { return "All accounts disabled" }
 
         let connected = enabled.filter { $0.status == .connected }.count
+        let count = "\(connected) of \(enabled.count) connected"
+        if status == .reauthRequired || status == .error {
+            return "\(count) · \(status.menuLabel)"
+        }
         if connected == enabled.count {
             return connected == 1 ? "1 account connected" : "\(connected) accounts connected"
         }
-        if connected > 0 {
-            return "\(connected) of \(enabled.count) connected"
-        }
-        return enabled.count == 1 ? "1 account enabled" : "\(enabled.count) accounts enabled"
+        if enabled.contains(where: { $0.status == .reconnecting }) { return "\(count) · Reconnecting…" }
+        if connected > 0 || enabled.contains(where: { $0.status == .connecting }) { return count }
+        return enabled.count == 1 ? "1 account disconnected" : "\(enabled.count) accounts disconnected"
     }
 }
 
@@ -197,8 +201,7 @@ struct SettingsView: View {
 
                 Toggle("Show message preview", isOn: $showMessagePreview)
                 Text("Show the start of each message in notifications. Previews can appear on the Lock Screen.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(.caption).foregroundStyle(.secondary)
 
                 Divider()
 
