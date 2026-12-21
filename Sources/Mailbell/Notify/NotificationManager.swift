@@ -59,7 +59,8 @@ enum NotificationPostResult {
 final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     static let shared = NotificationManager()
 
-    var webmailOpenHandler: (@MainActor (UUID?, URL) async -> Void)?
+    private let linkAction: NotificationLinkAction?
+    var openLinkHandler: (@MainActor (UUID?, URL) async -> Void)?
 
     private var notificationCenter: UNUserNotificationCenter? {
         isBundled ? UNUserNotificationCenter.current() : nil
@@ -73,10 +74,14 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
         MailProviderRegistry.provider(for: account.providerID).webmailURL(for: header, account: account)
     }
 
-    override private init() {
+    init(linkAction: NotificationLinkAction? = nil) {
+        self.linkAction = linkAction
         super.init()
         if let notificationCenter {
             notificationCenter.delegate = self
+            if let linkAction {
+                notificationCenter.setNotificationCategories([linkAction.category])
+            }
         }
     }
 
@@ -125,10 +130,10 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
         }
 
         guard !preferences.bool(forKey: AppState.muteNotificationsKey) else { return .muted }
-        return await add(Self.request(for: header, account: account, accounts: accounts, preferences: preferences))
+        return await add(request(for: header, account: account, accounts: accounts, preferences: preferences))
     }
 
-    static func request(
+    func request(
         for header: MessageHeader, account: MailAccount, accounts: [MailAccount], preferences: UserDefaults = .standard
     ) -> UNNotificationRequest {
         let content = UNMutableNotificationContent()
@@ -145,10 +150,11 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
         }
         content.sound = .default
         content.userInfo = [
-            notificationWebmailURLKey: webmailURL(for: header, account: account).absoluteString,
+            notificationWebmailURLKey: Self.webmailURL(for: header, account: account).absoluteString,
             notificationAccountIDKey: account.id.uuidString
         ]
 
+        linkAction?.apply(to: content, for: header)
         return UNNotificationRequest(
             identifier: "mailbell.\(account.id.uuidString).\(header.uid)",
             content: content,
@@ -182,19 +188,27 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
         _: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse
     ) async {
-        let info = response.notification.request.content.userInfo
-        guard let urlString = info[notificationWebmailURLKey] as? String,
-              let url = URL(string: urlString) else { return }
-        let accountID = (info[notificationAccountIDKey] as? String).flatMap(UUID.init(uuidString:))
-        await openWebmail(accountID: accountID, url: url)
+        let content = response.notification.request.content
+        guard let url = destination(for: response.actionIdentifier, in: content) else { return }
+        let accountID = (content.userInfo[notificationAccountIDKey] as? String).flatMap(UUID.init(uuidString:))
+        await openLink(accountID: accountID, url: url)
     }
 
-    private func openWebmail(accountID: UUID?, url: URL) async {
-        if let webmailOpenHandler {
-            await webmailOpenHandler(accountID, url)
+    private func openLink(accountID: UUID?, url: URL) async {
+        if let openLinkHandler {
+            await openLinkHandler(accountID, url)
         } else {
             NSWorkspace.shared.open(url)
         }
+    }
+
+    nonisolated func destination(for action: String, in content: UNNotificationContent) -> URL? {
+        if action == UNNotificationDefaultActionIdentifier {
+            guard let value = content.userInfo[notificationWebmailURLKey] as? String,
+                  value.hasPrefix(GmailProvider().webmailURL.absoluteString) else { return nil }
+            return URL(string: value)
+        }
+        return linkAction?.url(for: action, in: content)
     }
 }
 
