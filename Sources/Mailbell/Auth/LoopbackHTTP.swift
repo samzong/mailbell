@@ -75,7 +75,7 @@ enum LoopbackHTTP {
             }
 
             if let range = updated.range(of: crlf) {
-                let lineData = updated.subdata(in: updated.startIndex..<range.lowerBound)
+                let lineData = updated.subdata(in: updated.startIndex ..< range.lowerBound)
                 guard let line = String(bytes: lineData, encoding: .utf8) else {
                     completion(.failure(.malformedRequest))
                     return

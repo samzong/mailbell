@@ -9,28 +9,24 @@ permissions:
 
 jobs:
   release:
-    runs-on: macos-latest
+    runs-on: macos-26
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
 
-      - name: Verify SemVer tag and tracked Info.plist
+      - name: Match the tag to the app version and build number
         id: v
         env:
           RELEASE_TAG: ${{ github.ref_name }}
-        run: |
-          set -euo pipefail
-          if [[ ! "$RELEASE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(alpha|beta|rc)\.(0|[1-9][0-9]*))?$ ]]; then
-            echo "::error::Invalid SemVer release tag: $RELEASE_TAG"
-            exit 1
-          fi
-          version="${RELEASE_TAG#v}"
-          plist_version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Resources/Info.plist)"
-          if [[ "$plist_version" != "$version" ]]; then
-            echo "::error::Info.plist version $plist_version does not match release version $version"
-            exit 1
-          fi
-          echo "version=$version" >> "$GITHUB_OUTPUT"
+        run: Scripts/check-release-tag.sh "$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Check workflows, release tags, and Swift code
+        run: Scripts/check-ci.sh
 
       - name: Build DMG
         env:
@@ -50,7 +46,7 @@ jobs:
             -H "Accept: application/vnd.github+json" \
             /repos/${{ github.repository }}/releases/generate-notes \
             -f tag_name="v${{ steps.v.outputs.version }}" > generated_notes.json
-          jq -r '.body' generated_notes.json > release_notes.md
+          jq -er '.body | select(type == "string" and test("\\S"))' generated_notes.json > release_notes.md
 
       - name: Create GitHub Release
         env:
@@ -60,7 +56,7 @@ jobs:
           set -euo pipefail
           args=(--latest)
           if [[ "$VERSION" == *-* ]]; then
-            args=(--prerelease)
+            args=(--prerelease --latest=false)
           fi
           gh release create "v$VERSION" \
             ".build/Mailbell-$VERSION-arm64.dmg" \

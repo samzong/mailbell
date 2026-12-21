@@ -66,7 +66,7 @@ enum MessagePreview {
     private static func decodeText(_ bytes: Data, charset: String) -> String? {
         let declared = MIMEHeaderDecoder.stringEncoding(forCharset: charset[...])
         let encoding: String.Encoding = declared == .ascii ? .utf8 : declared
-        for length in 0...min(3, bytes.count) {
+        for length in 0 ... min(3, bytes.count) {
             if let text = String(data: bytes.dropLast(length), encoding: encoding) {
                 return text
             }
@@ -96,7 +96,7 @@ enum MessagePreview {
             } else if ["script", "style", "head"].contains(name) {
                 hidden = String(name)
             } else if name == "blockquote" || tag.contains("gmail_quote") || tag.contains("gmail_signature")
-                        || tag.contains("moz-cite-prefix") || tag.contains("divrplyfwdmsg") {
+                || tag.contains("moz-cite-prefix") || tag.contains("divrplyfwdmsg") {
                 return decodeEntities(text)
             } else if ["br", "br/", "div", "p", "li", "tr", "td", "th", "h1", "h2", "h3", "h4", "h5", "h6"]
                 .contains(name.trimmingCharacters(in: CharacterSet(charactersIn: "/"))) {

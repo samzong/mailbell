@@ -1,5 +1,5 @@
-@testable import mailbell
 import Foundation
+@testable import mailbell
 import XCTest
 
 final class InboxCountTests: XCTestCase {
@@ -54,13 +54,13 @@ final class InboxCountTests: XCTestCase {
     func testUnreadRecountsOnFlagChangeAndRearm() async throws {
         let session = try await runSession(
             mode: .unread, muted: true, idles: 3, lines: Self.examineLines(exists: 10) + [
-            "* ESEARCH (TAG \"A0003\") UID COUNT 3", "A0003 OK SEARCH completed",
-            "+ idling", "* 1 FETCH (FLAGS (\\Seen))", "A0004 OK IDLE completed",
-            "* ESEARCH (TAG \"A0005\") UID COUNT 2", "A0005 OK SEARCH completed",
-            "+ idling", "A0006 OK IDLE completed",
-            "* ESEARCH (TAG \"A0007\") UID COUNT 1", "A0007 OK SEARCH completed",
-            "+ idling"
-        ])
+                "* ESEARCH (TAG \"A0003\") UID COUNT 3", "A0003 OK SEARCH completed",
+                "+ idling", "* 1 FETCH (FLAGS (\\Seen))", "A0004 OK IDLE completed",
+                "* ESEARCH (TAG \"A0005\") UID COUNT 2", "A0005 OK SEARCH completed",
+                "+ idling", "A0006 OK IDLE completed",
+                "* ESEARCH (TAG \"A0007\") UID COUNT 1", "A0007 OK SEARCH completed",
+                "+ idling"
+            ])
         defer { session.monitor.stop() }
 
         XCTAssertEqual(session.recorder.counts, [3, 2, 1], "sent=\(session.connection.sentLines)")

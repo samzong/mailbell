@@ -139,7 +139,7 @@ struct AccountWebmailSettingsView: View {
         return browser.displayName
     }
 
-    static func preference(
+    nonisolated static func preference(
         selectingBrowser browserID: String,
         current: WebmailOpenPreference?,
         browsers: [BrowserCandidate]
@@ -152,7 +152,7 @@ struct AccountWebmailSettingsView: View {
         )
     }
 
-    static func preference(
+    nonisolated static func preference(
         selectingChromeProfile directory: String,
         current: WebmailOpenPreference?,
         browsers: [BrowserCandidate]
@@ -163,7 +163,7 @@ struct AccountWebmailSettingsView: View {
         )
     }
 
-    static func chromeProfileOptions(
+    nonisolated static func chromeProfileOptions(
         savedDirectory: String?,
         profiles: [ChromeProfileCandidate]
     ) -> [ChromeProfilePickerOption] {
@@ -184,7 +184,7 @@ struct AccountWebmailSettingsView: View {
         return options
     }
 
-    static func missingChromeProfileDirectory(
+    nonisolated static func missingChromeProfileDirectory(
         savedDirectory: String?,
         profiles: [ChromeProfileCandidate]
     ) -> String? {

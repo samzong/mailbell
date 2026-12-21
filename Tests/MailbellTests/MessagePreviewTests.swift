@@ -113,6 +113,31 @@ final class MessagePreviewTests: XCTestCase {
         XCTAssertEqual(next, "Yes")
     }
 
+    func testDeniedNotificationsPreventPreviewRequests() async throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let account = MailAccount(providerID: .gmail, email: "preview@example.test")
+        defaults.set(true, forKey: MessagePreview.preferenceKey)
+        let monitor = MailMonitor(
+            account: account, config: OAuthConfig(clientID: "test", clientSecret: nil), userDefaults: defaults,
+            canSubmitNotification: { false },
+            notifier: { _, _ in .notAuthorized(.init(isBundled: true, status: .denied)) }
+        )
+        let data = Data("Subject: Private\r\n\r\n".utf8)
+        let connection = ScriptedIMAPConnection(
+            lines: ["* 1 FETCH (UID 1 BODY[HEADER.FIELDS (SUBJECT)] {\(data.count)}", ")", "A0001 OK done"],
+            byteChunks: [data]
+        )
+        monitor.storedUIDValidity = 1
+        try await monitor.fetchAndNotify(
+            client: IMAPClient(connection: connection),
+            inbox: InboxTracker(mailbox: MailboxState(uidValidity: 1, uidNext: 2, exists: 1)),
+            generation: monitor.currentRunGeneration
+        )
+        XCTAssertEqual(connection.sentLines.count, 1)
+    }
+
     func testMonitorRespectsOptOutAndDeliversSubjectsBeforeReconnect() async throws {
         let suite = UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

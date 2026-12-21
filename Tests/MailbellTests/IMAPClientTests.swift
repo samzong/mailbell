@@ -1,5 +1,5 @@
-@testable import mailbell
 import Foundation
+@testable import mailbell
 import XCTest
 
 final class IMAPClientTests: XCTestCase {
@@ -159,7 +159,7 @@ final class IMAPClientTests: XCTestCase {
         XCTAssertEqual(IMAPUIDSequence.uidSequenceSet(for: [12, 10, 11, 7, 7, 3, 0, -2]), "3,7,10:12")
         XCTAssertEqual(IMAPUIDSequence.uidSequenceSet(for: [0, -1]), "")
 
-        let batches = IMAPUIDSequence.uidFetchBatches(for: Array(1...105))
+        let batches = IMAPUIDSequence.uidFetchBatches(for: Array(1 ... 105))
         XCTAssertEqual(batches.count, 2)
         XCTAssertEqual(batches[0].count, 100)
         XCTAssertEqual(batches[1].count, 5)
@@ -168,7 +168,7 @@ final class IMAPClientTests: XCTestCase {
     func testFetchHeadersResetsInactivityDeadlineOnProgress() async throws {
         let raw = "From: Alice <alice@example.com>\r\nSubject: Slow\r\nDate: Tue, 02 Jun 2026 12:00:00 +0000\r\n\r\n"
         let block = Data(raw.utf8)
-        let lines = (1...3).flatMap { index in
+        let lines = (1 ... 3).flatMap { index in
             [
                 "* \(index) FETCH (UID \(index) X-GM-THRID 100 "
                     + "BODY[HEADER.FIELDS (FROM SUBJECT DATE)] {\(block.count)}",

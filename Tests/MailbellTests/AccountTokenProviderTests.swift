@@ -1,5 +1,5 @@
-@testable import mailbell
 import Foundation
+@testable import mailbell
 import XCTest
 
 final class AccountTokenProviderTests: XCTestCase {
@@ -31,7 +31,7 @@ final class AccountTokenProviderTests: XCTestCase {
         )
 
         let results = try await withThrowingTaskGroup(of: String.self) { group in
-            for _ in 0..<5 {
+            for _ in 0 ..< 5 {
                 group.addTask { try await provider.validAccessToken() }
             }
             var collected: [String] = []

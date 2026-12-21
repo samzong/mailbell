@@ -34,7 +34,7 @@ final class IMAPConnectionCancellationTests: XCTestCase {
     }
 
     func testRepeatedConnectAndCancelCyclesAllFinish() async throws {
-        for iteration in 0..<5 {
+        for iteration in 0 ..< 5 {
             let connection = IMAPConnection(host: "192.0.2.1", port: 993)
             let finished = expectation(description: "cycle \(iteration) finishes promptly")
 

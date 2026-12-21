@@ -4,7 +4,7 @@ import Foundation
 
 /// Implements Google's installed-app OAuth flow with PKCE over a loopback redirect.
 /// Also handles access-token refresh and fetching the account email.
-final class OAuthClient {
+final class OAuthClient: Sendable {
     enum OAuthError: Error, LocalizedError, Equatable {
         case browserOpenFailed
         case authorizationDenied(String)
@@ -44,13 +44,13 @@ final class OAuthClient {
     private let config: OAuthConfig
     private let session: URLSession
     private let openBrowser: @MainActor (URL) -> Bool
-    private let loopbackServerFactory: () -> LoopbackServer
+    private let loopbackServerFactory: @Sendable () -> LoopbackServer
 
     init(
         config: OAuthConfig,
         session: URLSession? = nil,
         openBrowser: @escaping @MainActor (URL) -> Bool = { NSWorkspace.shared.open($0) },
-        loopbackServerFactory: @escaping () -> LoopbackServer = { LoopbackServer() }
+        loopbackServerFactory: @escaping @Sendable () -> LoopbackServer = { LoopbackServer() }
     ) {
         self.config = config
         self.session = session ?? Self.makeSession()
@@ -161,7 +161,7 @@ final class OAuthClient {
         request.timeoutInterval = Self.requestTimeout
         request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
         let (data, response) = try await session.data(for: request)
-        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+        if let http = response as? HTTPURLResponse, !(200 ..< 300).contains(http.statusCode) {
             throw OAuthError.missingEmail
         }
         struct UserInfo: Decodable { let email: String? }
@@ -185,7 +185,7 @@ final class OAuthClient {
             .data(using: .utf8)
 
         let (data, response) = try await session.data(for: request)
-        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+        if let http = response as? HTTPURLResponse, !(200 ..< 300).contains(http.statusCode) {
             let body = String(data: data, encoding: .utf8) ?? "status \(http.statusCode)"
             throw TokenEndpointFailure(
                 detail: Self.sanitizedTokenEndpointDetail(statusCode: http.statusCode, body: body),

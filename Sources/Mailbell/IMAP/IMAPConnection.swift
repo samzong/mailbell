@@ -104,8 +104,8 @@ final class IMAPConnection: IMAPClientTransport, @unchecked Sendable {
     func readLine() async throws -> String {
         while true {
             if let range = buffer.range(of: Data("\r\n".utf8)) {
-                let lineData = buffer.subdata(in: buffer.startIndex..<range.lowerBound)
-                buffer.removeSubrange(buffer.startIndex..<range.upperBound)
+                let lineData = buffer.subdata(in: buffer.startIndex ..< range.lowerBound)
+                buffer.removeSubrange(buffer.startIndex ..< range.upperBound)
                 guard let line = String(data: lineData, encoding: .utf8) else {
                     throw IMAPClient.IMAPError.unexpected("Invalid IMAP response encoding")
                 }

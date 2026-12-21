@@ -25,34 +25,26 @@ Mailbell is a **local notification bridge**, not an email client. It signs in wi
 
 - Menu bar status for one or more Gmail accounts
 - Near-instant new-mail alerts via IMAP IDLE (no content polling loop)
-- Native macOS notifications with sender, subject, and optional message previews
+- Native macOS notifications with sender and subject
 - Opens Gmail Web in your chosen browser when you click a notification
 - OAuth tokens stored in the macOS Keychain on your machine
 - No cloud relay service; mail data stays between your Mac and Google
 
-## Requirements
-
-- macOS 13 (Ventura) or newer
-- A Google Cloud OAuth client (Desktop app type)
-
 ## Install
 
-Download the latest `Mailbell-arm64.dmg` from [Releases](https://github.com/samzong/mailbell/releases), drag Mailbell into Applications, then open it from the menu bar.
+The DMG requires a Mac with Apple silicon and macOS 13 (Ventura) or later.
 
-> **First launch:** If macOS shows a security warning for a downloaded build, right-click the app, choose **Open**, or run:
->
-> `xattr -dr com.apple.quarantine /Applications/Mailbell.app`
+1. Download the arm64 DMG from [Releases](https://github.com/samzong/mailbell/releases/latest).
+2. Open the DMG and drag Mailbell to Applications.
+3. Open Mailbell and choose **Add Google Account**. Complete sign-in in your browser. The download includes the Google desktop OAuth client.
 
-Build from source: see the [GitHub repository](https://github.com/samzong/mailbell#build-and-run).
+Mailbell v0.0.4 shows the sender and subject. Builds from the main branch also support optional message previews and inbox counts.
 
-## Google OAuth setup
+If macOS blocks the download, see [Apple’s guidance](https://support.apple.com/en-us/102445). You can also [build Mailbell from source](https://github.com/samzong/mailbell#build-and-run).
 
-Mailbell uses a **Desktop** OAuth client with PKCE. In Google Cloud Console:
+## Google OAuth setup for source builds
 
-1. Configure the OAuth consent screen (**In production** for personal use avoids 7-day refresh-token expiry).
-2. Add scope `https://mail.google.com/` (plus `openid` and `email`).
-3. Create an OAuth client ID of type **Desktop app**.
-4. In Mailbell **Settings**, paste the Client ID and secret, save, then **Sign in with Google**.
+For your own build, create a Desktop OAuth client in Google Cloud Console. Follow the [configuration instructions](https://github.com/samzong/mailbell#google-sign-in) before you build.
 
 For OAuth application domain fields, use this site:
 

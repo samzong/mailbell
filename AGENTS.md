@@ -77,9 +77,24 @@ make install
 make dmg
 ```
 
-Use `make build` as the narrow compile check for normal code edits. Use `make check` when SwiftLint is available and the change is meant to be ready for broader review.
+Use `make build` as the narrow compile check for normal code edits. Use `make check` before review. It requires SwiftLint and SwiftFormat.
 
 For behavior touching notifications, login items, app bundle metadata, or launch behavior, verify with an installed/bundled app, not only `swift run` or `make run`.
+
+## Merge gate
+
+| Property | Local command | GitHub Actions |
+| --- | --- | --- |
+| Swift 6 build, formatting, strict lint, tests | `make check` | Validate macOS app / validate and Release / release |
+| DMG integrity | `make dmg`, then `hdiutil verify <dmg>` | validate and release |
+| Workflows and shell scripts | `actionlint` and `shellcheck Scripts/*.sh` | validate and release |
+| Release policy examples | `Scripts/test-release-tag.sh` | validate and release |
+| Release version and build number | `Scripts/check-release-tag.sh <tag>` with all tags | release only |
+| Website build | `idoc --dir=website` with the workflow configuration | idoc / build |
+
+On Apple silicon, run `Scripts/check-ci.sh` to download the pinned tools and run the same checks as CI before packaging.
+Review product behavior, compatibility, and public copy manually. CI does not exercise real Gmail, sleep and wake, or installed notification delivery.
+As of 2026-12-21, main has no required status checks. Use `gate-miss` for missed defects and `gate-false-block` for false failures.
 
 ## Documentation
 
