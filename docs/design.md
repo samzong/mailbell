@@ -188,6 +188,7 @@ See [Browser and Profile Routing Design](browser-profile-routing.md) for Chrome 
 - Keychain for secrets.
 - A small IMAP service owns the long-lived network connection.
 - The logo source is `Resources/logo.svg`, with `Resources/logo-small.svg` as a heavier cut for the 16 and 32 px app icons. After a change, export both to PNG at 1024 px and run `make icons`. The menu bar draws the same mark in code (`MenuBarIcon`), as four template images: connected, signed out, connecting, and needs attention.
+- The disk image window uses `Resources/dmg/background.tiff` and the layout file `Resources/dmg/DS_Store`; `make dmg` copies both into the image. The layout is written by `Scripts/generate_dmg_layout.py` (`make dmg-layout`), without Finder, so it holds no data from the machine that made it. Run it again after a change to the window size, the icon positions, the volume name, the app name, or the background file name. To change the picture, edit `background.svg`, export it at 660x400 and 1320x800, and join the two with `tiffutil -cathidpicheck`.
 
 Use AppKit only where SwiftUI does not cover the needed menu bar, settings, login item, or notification behavior.
 

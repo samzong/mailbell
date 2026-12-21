@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 660 400" width="660" height="400">
+  <title>Mailbell disk image background</title>
+  <!-- A mid-tone, so Finder's icon labels stay readable in light (black text) and dark (white text) appearance. -->
+  <rect width="660" height="400" fill="#6377AD"/>
+  <path d="M296 180H362M344 162L364 180L344 198" fill="none" stroke="#FBF8F1" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
