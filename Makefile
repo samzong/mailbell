@@ -49,7 +49,7 @@ test: ## Run tests
 	$(SWIFT) test
 
 lint: ## Run SwiftLint
-	$(SWIFTLINT) lint --quiet Sources Tests
+	$(SWIFTLINT) lint --strict --quiet Sources Tests
 
 format: ## Format sources
 	$(SWIFTFORMAT) Sources Tests
