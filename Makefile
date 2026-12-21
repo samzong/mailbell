@@ -90,7 +90,7 @@ refresh-icons: install ## Reinstall and flush macOS icon caches for Mailbell
 	-killall Finder >/dev/null 2>&1
 	@printf "Icon cache refreshed for %s\n" "$(APP_BUNDLE)"
 
-dmg-layout: ## Regenerate the DMG window layout (needs: pip install ds-store mac-alias)
+dmg-layout: ## Regenerate the DMG window layout (needs: pip install ds-store==1.3.4 mac-alias==2.2.4)
 	python3 Scripts/generate_dmg_layout.py
 
 dmg: icons ## Build an ad-hoc signed DMG

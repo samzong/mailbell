@@ -5,7 +5,8 @@ The file is written directly, without Finder, so it holds no data from the machi
 the background picture is found by volume name and path only. Run `make dmg-layout` after changing
 anything in the constants below.
 
-Needs two packages: `python3 -m pip install ds-store mac-alias`.
+Needs two packages, at the versions the committed file was made with:
+`python3 -m pip install ds-store==1.3.4 mac-alias==2.2.4`.
 """
 
 import datetime
@@ -16,7 +17,7 @@ try:
     import ds_store
     import mac_alias
 except ImportError:
-    sys.exit("error: run `python3 -m pip install ds-store mac-alias` first")
+    sys.exit("error: run `python3 -m pip install ds-store==1.3.4 mac-alias==2.2.4` first")
 
 VOLUME = "Mailbell"
 APP = "Mailbell.app"
