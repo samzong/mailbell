@@ -17,6 +17,8 @@ ARCH       ?= arm64
 DMG_DIR     := $(BUILD_DIR)/dmg
 DMG_STAGING := $(DMG_DIR)/staging
 DMG_PATH    := $(BUILD_DIR)/$(APP_NAME)-$(VERSION)-$(ARCH).dmg
+DMG_BACKGROUND := Resources/dmg/background.tiff
+DMG_LAYOUT     := Resources/dmg/DS_Store
 
 # Signing identity: shell CODE_SIGN_IDENTITY wins, else .env CODE_SIGN_IDENTITY,
 # else ad-hoc ("-"). Handled safely inside Scripts/codesign_app.sh without shell
@@ -62,7 +64,7 @@ check: build format-check lint test ## Build, check formatting, lint, and run te
 
 # -- Packaging ----------------------------------------------------------------
 
-.PHONY: icons dmg install uninstall refresh-icons
+.PHONY: icons dmg dmg-layout install uninstall refresh-icons
 
 icons: ## Regenerate AppIcon PNGs and AppIcon.icns from Resources/logo.png and logo-small.png
 	@chmod +x Scripts/generate_app_icon.sh
@@ -85,6 +87,9 @@ refresh-icons: install ## Reinstall and flush macOS icon caches for Mailbell
 	-killall Finder >/dev/null 2>&1
 	@printf "Icon cache refreshed for %s\n" "$(APP_BUNDLE)"
 
+dmg-layout: ## Regenerate the DMG window layout (needs: pip install ds-store==1.3.4 mac-alias==2.2.4)
+	python3 Scripts/generate_dmg_layout.py
+
 dmg: icons ## Build an ad-hoc signed DMG
 	$(SWIFT) build -c release --arch $(ARCH) --product $(PRODUCT)
 	rm -rf $(DMG_STAGING)
@@ -96,9 +101,13 @@ dmg: icons ## Build an ad-hoc signed DMG
 	$(call compile-app-resources,$(DMG_STAGING)/$(APP_NAME).app)
 	Scripts/codesign_app.sh $(DMG_STAGING)/$(APP_NAME).app
 	ln -s /Applications $(DMG_STAGING)/Applications
+	mkdir -p $(DMG_STAGING)/.background
+	cp $(DMG_BACKGROUND) $(DMG_STAGING)/.background/background.tiff
+	cp $(DMG_LAYOUT) $(DMG_STAGING)/.DS_Store
 	rm -f $(DMG_PATH)
 	hdiutil create -volname "$(APP_NAME)" \
 		-srcfolder $(DMG_STAGING) \
+		-fs HFS+ \
 		-ov -format UDZO \
 		$(DMG_PATH)
 	rm -rf $(DMG_DIR)
