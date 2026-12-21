@@ -52,31 +52,22 @@
         <ul>
           <li>Menu bar status for one or more Gmail accounts</li>
           <li>Near-instant new-mail alerts via IMAP IDLE (no content polling loop)</li>
-          <li>Native macOS notifications with sender, subject, and optional message previews</li>
+          <li>Native macOS notifications with sender and subject</li>
           <li>Opens Gmail Web in your chosen browser when you click a notification</li>
           <li>OAuth tokens stored in the macOS Keychain on your machine</li>
           <li>No cloud relay service; mail data stays between your Mac and Google</li>
         </ul>
-        <h2 id="requirements"><a aria-hidden="true" tabindex="-1" href="#requirements" class="anchor"><span class="icon icon-link"></span></a>Requirements</h2>
-        <ul>
-          <li>macOS 13 (Ventura) or newer</li>
-          <li>A Google Cloud OAuth client (Desktop app type)</li>
-        </ul>
         <h2 id="install"><a aria-hidden="true" tabindex="-1" href="#install" class="anchor"><span class="icon icon-link"></span></a>Install</h2>
-        <p>Download the latest <code>Mailbell-arm64.dmg</code> from <a href="https://github.com/samzong/mailbell/releases">Releases</a>, drag Mailbell into Applications, then open it from the menu bar.</p>
-        <blockquote>
-          <p><strong>First launch:</strong> If macOS shows a security warning for a downloaded build, right-click the app, choose <strong>Open</strong>, or run:</p>
-          <p><code>xattr -dr com.apple.quarantine /Applications/Mailbell.app</code></p>
-        </blockquote>
-        <p>Build from source: see the <a href="https://github.com/samzong/mailbell#build-and-run">GitHub repository</a>.</p>
-        <h2 id="google-oauth-setup"><a aria-hidden="true" tabindex="-1" href="#google-oauth-setup" class="anchor"><span class="icon icon-link"></span></a>Google OAuth setup</h2>
-        <p>Mailbell uses a <strong>Desktop</strong> OAuth client with PKCE. In Google Cloud Console:</p>
+        <p>The DMG requires a Mac with Apple silicon and macOS 13 (Ventura) or later.</p>
         <ol>
-          <li>Configure the OAuth consent screen (<strong>In production</strong> for personal use avoids 7-day refresh-token expiry).</li>
-          <li>Add scope <code>https://mail.google.com/</code> (plus <code>openid</code> and <code>email</code>).</li>
-          <li>Create an OAuth client ID of type <strong>Desktop app</strong>.</li>
-          <li>In Mailbell <strong>Settings</strong>, paste the Client ID and secret, save, then <strong>Sign in with Google</strong>.</li>
+          <li>Download the arm64 DMG from <a href="https://github.com/samzong/mailbell/releases/latest">Releases</a>.</li>
+          <li>Open the DMG and drag Mailbell to Applications.</li>
+          <li>Open Mailbell and choose <strong>Add Google Account</strong>. Complete sign-in in your browser. The download includes the Google desktop OAuth client.</li>
         </ol>
+        <p>Mailbell v0.0.4 shows the sender and subject. Builds from the main branch also support optional message previews and inbox counts.</p>
+        <p>If macOS blocks the download, see <a href="https://support.apple.com/en-us/102445">Apple’s guidance</a>. You can also <a href="https://github.com/samzong/mailbell#build-and-run">build Mailbell from source</a>.</p>
+        <h2 id="google-oauth-setup-for-source-builds"><a aria-hidden="true" tabindex="-1" href="#google-oauth-setup-for-source-builds" class="anchor"><span class="icon icon-link"></span></a>Google OAuth setup for source builds</h2>
+        <p>For your own build, create a Desktop OAuth client in Google Cloud Console. Follow the <a href="https://github.com/samzong/mailbell#google-sign-in">configuration instructions</a> before you build.</p>
         <p>For OAuth application domain fields, use this site:</p>
         <table>
           <thead>

@@ -5,7 +5,7 @@
     <meta http-equiv="X-UA-Compatible" content="IE=edge">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Privacy Policy Mailbell</title>
-    <meta name="description" content="Last updated: December 20, 2026">
+    <meta name="description" content="Last updated: December 21, 2026">
     <meta name="keywords" content="macOS, Gmail, menu bar, notifications, IMAP IDLE, OAuth, mailbell">
     <link rel="stylesheet" type="text/css" href="css/main.css?v=1.34.5">
     <link rel="stylesheet" type="text/css" href="css/tocbot.css?v=1.34.5">
@@ -38,16 +38,19 @@
     <div style="max-width:720px;" class="warpper-content warpper notocs">
       <markdown-style theme-auto-switch-disabled="">
         <h1 id="privacy-policy"><a aria-hidden="true" tabindex="-1" href="#privacy-policy" class="anchor"><span class="icon icon-link"></span></a>Privacy Policy</h1>
-        <p><strong>Last updated:</strong> December 20, 2026</p>
+        <p><strong>Last updated:</strong> December 21, 2026</p>
         <p>Mailbell ("the app") is a macOS menu bar application published by <a href="https://github.com/samzong">samzong</a>. This policy describes what data the app handles and how.</p>
         <h2 id="summary"><a aria-hidden="true" tabindex="-1" href="#summary" class="anchor"><span class="icon icon-link"></span></a>Summary</h2>
         <p>Mailbell runs on your Mac. It connects directly to Google (OAuth and Gmail IMAP) to detect new inbox mail and show local notifications. The app does not operate a separate cloud service that stores your email, credentials, or notification history.</p>
         <h2 id="data-the-app-processes"><a aria-hidden="true" tabindex="-1" href="#data-the-app-processes" class="anchor"><span class="icon icon-link"></span></a>Data the app processes</h2>
         <h3 id="on-your-mac-local-only"><a aria-hidden="true" tabindex="-1" href="#on-your-mac-local-only" class="anchor"><span class="icon icon-link"></span></a>On your Mac (local only)</h3>
+        <p>Mailbell stores access and refresh tokens in the macOS Keychain. The packaged app includes the desktop OAuth client configuration in its Info.plist.</p>
         <ul>
-          <li><strong>OAuth tokens</strong> (access and refresh tokens) and optional <strong>OAuth client secret</strong> — stored in the macOS Keychain</li>
           <li><strong>Account email addresses</strong>, connection/checkpoint state, and non-secret UI preferences — stored in app preferences (<code>UserDefaults</code>)</li>
           <li><strong>Message headers</strong> used for notifications: sender, subject, date, and identifiers needed to open the thread in Gmail Web — fetched over IMAP when new mail arrives; not written to a remote Mailbell server</li>
+        </ul>
+        <p>The v0.0.4 download does not include message previews or inbox counts. These features are available in builds from the main branch.</p>
+        <ul>
           <li><strong>Message previews</strong> are off by default. If you turn them on, Mailbell reads up to 4 KB from a text part of each new message. Mailbell also reads the message structure, which can include attachment names, types, and sizes. Mailbell does not save previews. macOS can retain them in Notification Center.</li>
           <li><strong>Inbox counts</strong> for the optional menu bar counter: unread and total message numbers read over IMAP; kept in memory only</li>
         </ul>
@@ -75,7 +78,7 @@
         <p>There is no default integration that shares your mail content with other third parties.</p>
         <h2 id="your-choices"><a aria-hidden="true" tabindex="-1" href="#your-choices" class="anchor"><span class="icon icon-link"></span></a>Your choices</h2>
         <ul>
-          <li><strong>Sign in / sign out</strong> — disconnecting removes stored tokens for that account from the Keychain (per app behavior)</li>
+          <li><strong>Remove</strong> requests deletion of the account’s tokens from the Keychain. If deletion fails, tokens can remain after the account disappears from Mailbell.</li>
           <li><strong>Revoke access</strong> — you can revoke the app's Google access in your <a href="https://myaccount.google.com/permissions">Google Account security settings</a></li>
           <li><strong>Uninstall</strong> — remove the app from Applications; remove Keychain items and preferences if you want to clear local state</li>
         </ul>
