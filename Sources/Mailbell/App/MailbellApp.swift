@@ -4,7 +4,12 @@ import SwiftUI
 @main
 struct MailbellApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-    @StateObject private var appState = AppState()
+    @StateObject private var appState: AppState
+
+    init() {
+        let state = AppState()
+        _appState = StateObject(wrappedValue: state)
+    }
 
     var body: some Scene {
         MenuBarExtra {
@@ -22,13 +27,6 @@ struct MailbellApp: App {
         Settings {
             SettingsView(appState: appState)
         }
-    }
-}
-
-/// Keeps the app out of the Dock and app switcher (accessory style).
-final class AppDelegate: NSObject, NSApplicationDelegate {
-    func applicationDidFinishLaunching(_: Notification) {
-        NSApp.setActivationPolicy(.accessory)
     }
 }
 

@@ -42,7 +42,7 @@ final class AppState: ObservableObject {
         accounts = resolvedSupervisor.accountStates
         status = resolvedSupervisor.aggregateStatus
 
-        NotificationManager.shared.webmailOpenHandler = { [weak self] accountID, url in
+        NotificationManager.shared.openLinkHandler = { [weak self] accountID, url in
             await self?.supervisor.openWebmail(accountID: accountID, url: url)
         }
         Task {
