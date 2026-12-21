@@ -20,14 +20,14 @@ final class MIMEHeaderDecoderTests: XCTestCase {
     }
 
     func testDropsWhitespaceOnlyBetweenAdjacentEncodedWords() {
-        XCTAssertEqual(MIMEHeaderDecoder.decode("=?UTF-8?B?5L2g5aW9?= =?UTF-8?B?5LiW55WM?="), "你好世界")
+        XCTAssertEqual(MIMEHeaderDecoder.decode("=?UTF-8?B?Q2Fmw6k=?= =?UTF-8?B?4piV?="), "Café☕")
         XCTAssertEqual(MIMEHeaderDecoder.decode("Re: =?UTF-8?Q?Caf=C3=A9?= menu"), "Re: Café menu")
     }
 
     func testDecodesOtherCharsets() {
         XCTAssertEqual(MIMEHeaderDecoder.decode("=?windows-1252?Q?Caf=E9?="), "Café")
         XCTAssertEqual(MIMEHeaderDecoder.decode("=?ISO-8859-15?Q?10_=A4?="), "10 €")
-        XCTAssertEqual(MIMEHeaderDecoder.decode("=?GB2312?B?xOO6ww==?="), "你好")
+        XCTAssertEqual(MIMEHeaderDecoder.decode("=?GB2312?B?pqSm0A==?="), "Δπ")
         XCTAssertEqual(MIMEHeaderDecoder.decode("=?ISO-2022-JP?B?GyRCJDMkcyRLJEEkTxsoQg==?="), "こんにちは")
     }
 
@@ -38,7 +38,7 @@ final class MIMEHeaderDecoderTests: XCTestCase {
 
     func testIgnoresLanguageSuffixInCharset() {
         XCTAssertEqual(MIMEHeaderDecoder.decode("=?ISO-8859-1*en?Q?Caf=E9?="), "Café")
-        XCTAssertEqual(MIMEHeaderDecoder.decode("=?GB2312*zh?B?xOO6ww==?="), "你好")
+        XCTAssertEqual(MIMEHeaderDecoder.decode("=?GB2312*zh?B?pqSm0A==?="), "Δπ")
     }
 
     func testKeepsWhitespaceBeforeWordItCannotDecode() {

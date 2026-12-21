@@ -8,7 +8,7 @@ Keep the product boundary tight:
 
 - Notify on new Gmail inbox mail.
 - Open Gmail Web for reading and mail management.
-- Do not add mailbox UI, message body reading, reply/archive/delete/label/compose flows, or cloud relay services unless the user explicitly changes the product scope.
+- Do not add mailbox UI, message body reading beyond optional notification previews, reply/archive/delete/label/compose flows, or cloud relay services unless the user explicitly changes the product scope.
 - Do not introduce content polling as the primary new-mail mechanism. The current design is Gmail IMAP IDLE with a liveness re-arm timer.
 
 ## Architecture
@@ -32,7 +32,7 @@ MenuBarExtra
 -> IMAP XOAUTH2 against imap.gmail.com:993
 -> SELECT INBOX
 -> IMAP IDLE
--> fetch headers only
+-> fetch headers and an optional notification preview
 -> UNUserNotificationCenter notification
 -> Gmail Web
 ```
@@ -44,7 +44,7 @@ MenuBarExtra
 - Do not log tokens, OAuth codes, client secrets, IMAP auth payloads, or raw message bodies.
 - A Google desktop OAuth client secret is not confidential, but still avoid treating it as regular app text outside the configured storage path.
 - IMAP requires the broad `https://mail.google.com/` scope. Do not claim a narrower Gmail API scope works for the current IMAP implementation.
-- Fetch headers only for notifications unless the user explicitly approves a broader data surface.
+- Fetch only headers by default. If the user enables message previews, read up to 4096 encoded bytes of inline text with BODY.PEEK. Never fetch attachments or save preview text in Mailbell.
 
 ## State And Reliability
 
@@ -59,7 +59,7 @@ Preserve the reconnect model in `MailMonitor`:
 ## UI Rules
 
 - The app is accessory-style and should stay out of the Dock by default.
-- Keep settings small: OAuth client configuration, account status, menu bar counter, mute notifications, start at login, sign in/disconnect.
+- Keep settings small: OAuth client configuration, account status, menu bar counter, mute notifications, message previews, start at login, sign in/disconnect.
 - Native notifications need a real app bundle identifier. `make run` is useful for development, but notification verification requires a bundled app via `make install` or the packaging script.
 
 ## Build And Verification

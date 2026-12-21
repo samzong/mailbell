@@ -36,13 +36,14 @@ struct NotificationAuthorizationState {
 
 enum NotificationPostResult {
     case posted
+    case muted
     case unavailable(String)
     case notAuthorized(NotificationAuthorizationState)
     case failed(String)
 
     var userMessage: String? {
         switch self {
-        case .posted:
+        case .posted, .muted:
             return nil
         case let .unavailable(message):
             return message
@@ -106,7 +107,8 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     }
 
     func notify(
-        _ header: MessageHeader, account: MailAccount, accounts: [MailAccount] = []
+        _ header: MessageHeader, account: MailAccount, accounts: [MailAccount] = [],
+        preferences: UserDefaults = .standard
     ) async -> NotificationPostResult {
         guard isBundled else {
             let url = Self.webmailURL(for: header, account: account)
@@ -122,15 +124,22 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
             return .notAuthorized(state)
         }
 
-        return await add(Self.request(for: header, account: account, accounts: accounts))
+        guard !preferences.bool(forKey: AppState.muteNotificationsKey) else { return .muted }
+        return await add(Self.request(for: header, account: account, accounts: accounts, preferences: preferences))
     }
 
     static func request(
-        for header: MessageHeader, account: MailAccount, accounts: [MailAccount]
+        for header: MessageHeader, account: MailAccount, accounts: [MailAccount], preferences: UserDefaults = .standard
     ) -> UNNotificationRequest {
         let content = UNMutableNotificationContent()
         content.title = NotificationText.title(for: header, account: account, accounts: accounts)
-        content.body = NotificationText.singleLine(header.subject)
+        let subject = NotificationText.singleLine(header.subject)
+        if let preview = header.preview, preferences.bool(forKey: MessagePreview.preferenceKey) {
+            content.subtitle = subject
+            content.body = preview
+        } else {
+            content.body = subject
+        }
         if let thread = header.gmThreadId.flatMap({ UInt64($0) }), thread > 0 {
             content.threadIdentifier = "mailbell.\(account.id.uuidString).thread.\(thread)"
         }

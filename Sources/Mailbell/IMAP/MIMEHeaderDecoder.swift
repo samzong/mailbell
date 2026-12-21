@@ -73,7 +73,7 @@ enum MIMEHeaderDecoder {
         return String(data: Data(bytes), encoding: encoding)
     }
 
-    private static func stringEncoding(forCharset charset: Substring) -> String.Encoding {
+    static func stringEncoding(forCharset charset: Substring) -> String.Encoding {
         // RFC 2231 allows a language suffix, e.g. `UTF-8*en`.
         let name = charset.prefix { $0 != "*" }.uppercased()
         let encoding = CFStringConvertIANACharSetNameToEncoding(name as CFString)

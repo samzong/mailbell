@@ -22,7 +22,7 @@ final class AppState: ObservableObject {
     }
 
     private static let badgeModeKey = "mailbell.menuBarBadgeMode"
-    private static let muteNotificationsKey = "mailbell.muteNotifications"
+    static let muteNotificationsKey = "mailbell.muteNotifications"
     private let userDefaults: UserDefaults
     private let supervisor: AccountSupervisor
 

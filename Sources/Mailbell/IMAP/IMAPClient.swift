@@ -227,7 +227,38 @@ final class IMAPClient {
         }
     }
 
-    // MARK: - Private helpers
+    func fetchPreview(uid: Int, isEnabled: () -> Bool, onPush: (IdleEvent) -> Void) async throws -> String? {
+        guard isEnabled(), let structure = try await previewField("BODYSTRUCTURE", uid: uid, onPush: onPush),
+              let part = PreviewPart.parse(structure.line, uid: uid),
+              isEnabled() else { return nil }
+
+        let field = "BODY.PEEK[\(part.section)]<0.\(MessagePreview.byteLimit)>"
+        guard let body = try await previewField(field, uid: uid, onPush: onPush),
+              isEnabled(), let data = part.body(in: body.line, literal: body.literal, uid: uid) else { return nil }
+        return MessagePreview.decode(data, part: part)
+    }
+
+    private func previewField(
+        _ field: String, uid: Int, onPush: (IdleEvent) -> Void
+    ) async throws -> (line: String, literal: Data?)? {
+        try await withInactivityTimeout(min(commandTimeout, 4)) { _ in
+            let tag = nextTag()
+            try await connection.send("\(tag) UID FETCH \(uid) (UID \(field))")
+            var result: (String, Data?)?
+            while true {
+                let line = try await connection.readLine()
+                if line.hasPrefix("\(tag) ") { return line.hasPrefix("\(tag) OK") ? result : nil }
+                if line.hasPrefix("* "), line.uppercased().contains(" FETCH ("),
+                   line.hasSuffix("}") || line.uppercased().contains("BODY") {
+                    result = try await PreviewPart.readResponse(
+                        line, structure: field == "BODYSTRUCTURE", connection: connection
+                    )
+                } else if let push = Self.parseIdlePush(line) {
+                    onPush(push)
+                }
+            }
+        }
+    }
 
     private func parseFetch(_ firstLine: String, watchdog: IMAPActivityWatchdog) async throws -> MessageHeader? {
         guard let literalSize = IMAPParser.parseLiteralSize(firstLine) else {

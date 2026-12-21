@@ -30,7 +30,7 @@ The app should let the user keep reading and managing mail in Gmail Web. It shou
 - Clicking a notification opens Gmail Web using the account's configured browser (system default by default).
 - The menu provides aggregate account health, one row per account that opens its Gmail, `Refresh Now`, first-run account setup when needed, `Settings`, and `Quit`.
 - An optional counter beside the bell shows unread or total Inbox messages across accounts. It is off by default and hidden at zero.
-- Settings stay small: account status/actions, browser routing, the menu bar counter, muting desktop notifications, and start at login. Mail received before unmuting (by IMAP `INTERNALDATE`, with 10 seconds of tolerance), including mail still waiting when muting, is not notified later.
+- Settings stay small: account status/actions, browser routing, the menu bar counter, muting desktop notifications, message previews, and start at login. Mail received before unmuting (by IMAP `INTERNALDATE`, with 10 seconds of tolerance), including mail still waiting when muting, is not notified later.
 
 ## Recommended Architecture
 
@@ -43,7 +43,7 @@ MenuBarExtra
   -> IMAP XOAUTH2 authentication
   -> IMAP IDLE session to imap.gmail.com:993
   -> new message event
-  -> fetch headers only
+  -> fetch headers and, if enabled, a short text preview
   -> UNUserNotificationCenter notification
   -> open Gmail Web
 ```
@@ -75,7 +75,7 @@ For IMAP OAuth, Gmail uses XOAUTH2. Google's documented IMAP, POP, and SMTP OAut
 https://mail.google.com/
 ```
 
-This is a restricted full-mail scope. IMAP offers no narrower option: even though the app only reads message headers, the consent surface covers full mail access. This is the one real cost of choosing IMAP over the Gmail API (whose `gmail.metadata` scope is narrower), accepted because the priority is latency and low overhead, not consent-surface minimization (see Transport Choice).
+This is a restricted full-mail scope. IMAP offers no narrower option. Turning previews on or off does not change the scope. This is the one real cost of choosing IMAP over the Gmail API (whose `gmail.metadata` scope is narrower), accepted because the priority is latency and low overhead, not consent-surface minimization (see Transport Choice).
 
 The OAuth client is a built-in macOS "Desktop / installed app" client and must use PKCE. Release builds inject the client ID and desktop client secret from GitHub Actions secrets into the app bundle. Local development reads the same values from environment variables or `.env`. Users do not configure either value in the app.
 
@@ -110,7 +110,7 @@ Fetch the smallest useful data:
 - received date
 - Gmail message/thread identifiers if available
 
-Do not fetch message body or attachments for the first version.
+Message previews are off by default. For an eligible notification, check the preference and notification permission before requesting the MIME structure. Use a partial `BODY.PEEK` request for at most 4096 encoded bytes of inline text. Prefer plain text and strip HTML locally without loading remote resources. Skip attachments. If the preview is unavailable, keep the subject in the notification body. Never log or persist the preview in Mailbell.
 
 ## State Machine
 

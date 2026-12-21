@@ -35,6 +35,7 @@ final class MailMonitor: @unchecked Sendable {
     private let clientFactory: ClientFactory
     let idleTimeoutProvider: IdleTimeoutProvider
     private let backoffDelayProvider: BackoffDelayProvider
+    private let canSubmitNotification: @Sendable () async -> Bool
     private let notifier: Notifier
     let runState = MonitorRunState()
 
@@ -54,6 +55,9 @@ final class MailMonitor: @unchecked Sendable {
             let clamped = max(cap, 0.5)
             return TimeInterval.random(in: (clamped * 0.5)...clamped)
         },
+        canSubmitNotification: @escaping @Sendable () async -> Bool = {
+            await NotificationManager.shared.requestAuthorizationIfNeeded().canSubmit
+        },
         notifier: @escaping Notifier = { header, account in
             await NotificationManager.shared.notify(header, account: account)
         }
@@ -72,6 +76,7 @@ final class MailMonitor: @unchecked Sendable {
         self.clientFactory = clientFactory
         self.idleTimeoutProvider = idleTimeoutProvider
         self.backoffDelayProvider = backoffDelayProvider
+        self.canSubmitNotification = canSubmitNotification
         self.notifier = notifier
     }
 
@@ -225,29 +230,57 @@ extension MailMonitor {
         guard runState.isCurrent(generation) else { return }
 
         let fresh = headers.filter { $0.uid > currentLastSeen }.sorted { $0.uid < $1.uid }
-        let currentAccount = account
+        var previewError: Error?
         for header in fresh {
             guard runState.isCurrent(generation) else { return }
             guard header.uid > lastSeenUID else { continue }
-            guard !muteNotifications else { return }
+            if muteNotifications { break }
             if header.wasReceived(before: mutedUntil) {
-                advanceCheckpoint(to: header.uid, accountID: currentAccount.id, uidValidity: uidValidity)
+                advanceCheckpoint(to: header.uid, accountID: account.id, uidValidity: uidValidity)
                 continue
             }
-            let result = await notifier(header, currentAccount)
-            // Persist successful delivery even if sleep or reconnect retired this run
-            // while `notify` was awaiting, so wake does not re-notify the same UID.
-            if case .posted = result {
-                advanceCheckpoint(to: header.uid, accountID: currentAccount.id, uidValidity: uidValidity)
-            }
-            guard runState.isCurrent(generation) else { return }
-            delegate?.monitor(currentAccount.id, didNotify: header, result: result)
-            advanceCheckpoint(to: header.uid, accountID: currentAccount.id, uidValidity: uidValidity)
+            guard await deliver(
+                header, client: client, inbox: inbox, generation: generation, previewError: &previewError
+            ) else { break }
         }
+        guard runState.isCurrent(generation) else { return }
+        if let previewError { throw previewError }
         stateLock.withLock {
-            // Keep a newer date set by muting and unmuting during this fetch.
-            if mutedUntil != nil, checkpoint.mutedUntil == mutedUntil { checkpoint.mutedUntil = nil }
+            guard !muteNotificationsUnlocked, mutedUntil != nil, checkpoint.mutedUntil == mutedUntil else { return }
+            checkpoint.mutedUntil = nil
         }
+    }
+
+    private func deliver(
+        _ header: MessageHeader, client: IMAPClient, inbox: InboxTracker,
+        generation: Int, previewError: inout Error?
+    ) async -> Bool {
+        let account = self.account
+        var notification = header
+        func enabled() -> Bool {
+            !muteNotifications && runState.isCurrent(generation)
+                && userDefaults.bool(forKey: MessagePreview.preferenceKey)
+        }
+        if previewError == nil, enabled(), await canSubmitNotification() {
+            do {
+                notification.preview = try await client.fetchPreview(
+                    uid: header.uid, isEnabled: enabled,
+                    onPush: commandPushHandler(inbox: inbox, generation: generation)
+                )
+            } catch {
+                previewError = error
+            }
+        }
+        guard runState.isCurrent(generation), !muteNotifications else { return false }
+        let result = await notifier(notification, account)
+        if case .muted = result { return false }
+        if case .posted = result {
+            advanceCheckpoint(to: header.uid, accountID: account.id, uidValidity: inbox.uidValidity)
+        }
+        guard runState.isCurrent(generation) else { return false }
+        delegate?.monitor(account.id, didNotify: header, result: result)
+        advanceCheckpoint(to: header.uid, accountID: account.id, uidValidity: inbox.uidValidity)
+        return true
     }
 
     func handleRunError(_ error: Error, generation: Int, backoffCap: inout TimeInterval) async -> Bool {
@@ -361,14 +394,5 @@ extension MailMonitor {
     func notifyStatus(_ status: MonitorStatus, error: String? = nil, generation: Int) {
         guard runState.isCurrent(generation) else { return }
         notifyStatus(status, error: error)
-    }
-}
-
-private extension MessageHeader {
-    /// Allows for whole-second `INTERNALDATE` and clocks a few seconds apart:
-    /// a late notification is better than a lost one.
-    func wasReceived(before date: Date?) -> Bool {
-        guard let date, let receivedAt else { return false }
-        return receivedAt < date.addingTimeInterval(-10)
     }
 }

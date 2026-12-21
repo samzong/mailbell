@@ -88,14 +88,14 @@ final class IMAPParserTests: XCTestCase {
     }
 
     func testTruncatedUTF8KeepsTheRestOfTheLine() {
-        var block = Data("Subject: 你好 café".utf8)
-        block.append(contentsOf: [0xE4, 0xBD])
+        var block = Data("Subject: ☕ café".utf8)
+        block.append(contentsOf: [0xE2, 0x98])
         block.append(Data("\r\n\r\n".utf8))
         let header = IMAPParser.parseFetch(
             firstLine: "* 1 FETCH (UID 7 BODY[HEADER.FIELDS (FROM SUBJECT DATE)] {\(block.count)}",
             headerBlock: block
         )
 
-        XCTAssertEqual(header?.subject, "你好 café\u{FFFD}")
+        XCTAssertEqual(header?.subject, "☕ café\u{FFFD}")
     }
 }

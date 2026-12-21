@@ -1,6 +1,6 @@
 # Terms of Service
 
-**Last updated:** June 4, 2026
+**Last updated:** December 19, 2026
 
 These Terms of Service ("Terms") govern your use of Mailbell, a macOS application provided by [samzong](https://github.com/samzong) ("we", "us"). By downloading, installing, or using Mailbell, you agree to these Terms.
 
@@ -21,7 +21,7 @@ You agree to:
 
 ## Google OAuth and Gmail access
 
-Mailbell requires permission to access Gmail via the `https://mail.google.com/` scope for IMAP. Google's consent screen describes the access level. Even though Mailbell only uses message **headers** for notifications, the OAuth scope is broader; you should understand that before signing in.
+Mailbell requires permission to access Gmail via the `https://mail.google.com/` scope for IMAP. Google's consent screen describes the access level. Mailbell reads message headers by default. If you enable message previews, Mailbell also reads a short excerpt for notifications. Both settings use the same OAuth scope.
 
 You are responsible for configuring your OAuth consent screen (for example **In production** vs testing) and any verification requirements if you distribute the app to others.
 

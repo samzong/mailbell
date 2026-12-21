@@ -10,8 +10,14 @@ struct MessageHeader: Identifiable, Equatable {
     /// IMAP `INTERNALDATE`: when Gmail received the message.
     var receivedAt: Date?
     var senderAddress: String?
+    var preview: String?
 
     var id: Int { uid }
+
+    func wasReceived(before date: Date?) -> Bool {
+        guard let date, let receivedAt else { return false }
+        return receivedAt < date.addingTimeInterval(-10)
+    }
 }
 
 /// Result of selecting a mailbox; the checkpoint for gap-fill on reconnect.
