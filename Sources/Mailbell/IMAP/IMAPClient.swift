@@ -198,11 +198,13 @@ final class IMAPClient {
     /// Fetches headers for UIDs in `[fromUID, *]` (i.e. UID >= fromUID).
     /// Resets the inactivity deadline on every line/literal read so large
     /// backlogs do not get discarded by a fixed total timeout.
-    func fetchHeaders(fromUID: Int, onPush: (IdleEvent) -> Void = { _ in }) async throws -> [MessageHeader] {
+    func fetchHeaders(
+        fromUID: Int, includeMIMEHeaders: Bool = false, onPush: (IdleEvent) -> Void = { _ in }
+    ) async throws -> [MessageHeader] {
         try await withInactivityTimeout(commandTimeout) { watchdog in
             let tag = nextTag()
-            let names = "FROM SUBJECT DATE AUTHENTICATION-RESULTS DKIM-SIGNATURE "
-                + "CONTENT-TYPE MIME-VERSION CONTENT-TRANSFER-ENCODING"
+            var names = "FROM SUBJECT DATE AUTHENTICATION-RESULTS DKIM-SIGNATURE"
+            if includeMIMEHeaders { names += " CONTENT-TYPE MIME-VERSION CONTENT-TRANSFER-ENCODING" }
             let fields = "BODY.PEEK[HEADER.FIELDS (\(names))]"
             try await connection.send("\(tag) UID FETCH \(fromUID):* (UID X-GM-THRID INTERNALDATE \(fields))")
 

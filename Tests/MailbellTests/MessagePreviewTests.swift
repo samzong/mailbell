@@ -172,6 +172,7 @@ final class MessagePreviewTests: XCTestCase {
 
         let commands = try await deliver([1])
         XCTAssertEqual(commands.count, 1)
+        XCTAssertFalse(commands[0].contains("CONTENT-TYPE"))
         XCTAssertEqual(monitor.lastSeenUID, 1)
         defaults.set(true, forKey: MessagePreview.preferenceKey)
         do {
@@ -181,7 +182,9 @@ final class MessagePreviewTests: XCTestCase {
             XCTAssertEqual(monitor.lastSeenUID, 3)
         }
         defaults.set(false, forKey: MessagePreview.preferenceKey)
-        _ = try await deliver([4])
+        let afterOptOut = try await deliver([4])
+        XCTAssertEqual(afterOptOut.count, 1)
+        XCTAssertFalse(afterOptOut[0].contains("CONTENT-TYPE"))
         XCTAssertEqual(attempts.value, 4)
         XCTAssertEqual(monitor.lastSeenUID, 3)
     }

@@ -26,6 +26,29 @@ final class IMAPParserTests: XCTestCase {
         XCTAssertEqual(fields["date"], ["Tue, 02 Jun 2026 12:00:00 +0000"])
     }
 
+    func testBareCRAndCRCRLFSplitHeaderFields() {
+        let bareCR = "Subject: First\rSubject: Second\r\n\r\n"
+        XCTAssertEqual(IMAPParser.parseHeaderFields(bareCR)["subject"], ["First", "Second"])
+
+        let crcrlf = "Subject: First\r\r\nSubject: Second\r\n\r\n"
+        XCTAssertEqual(IMAPParser.parseHeaderFields(crcrlf)["subject"], ["First", "Second"])
+    }
+
+    func testWhitespaceBeforeColonDoesNotChangeDisplayedSender() {
+        let raw = "From: Alice <alice@example.com>\r\n"
+            + "From : Spoof <spoof@example.com>\r\n"
+            + "Subject: Hello\r\n\r\n"
+        let block = Data(raw.utf8)
+
+        let header = IMAPParser.parseFetch(
+            firstLine: "* 1 FETCH (UID 7 BODY[HEADER.FIELDS (FROM SUBJECT)] {\(block.count)}",
+            headerBlock: block
+        )
+
+        XCTAssertEqual(header?.from, "Alice <alice@example.com>")
+        XCTAssertEqual(header?.senderAddress, "alice@example.com")
+    }
+
     func testParsesFetchHeader() {
         let raw = "From: =?UTF-8?B?SmFuZQ==?=\r\n"
             + "Subject: =?UTF-8?Q?Hello_World=21?=\r\n"

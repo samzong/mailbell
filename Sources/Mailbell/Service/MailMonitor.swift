@@ -215,16 +215,13 @@ final class MailMonitor: @unchecked Sendable {
 }
 
 extension MailMonitor {
-    func fetchAndNotify(
-        client: IMAPClient,
-        inbox: InboxTracker,
-        generation: Int
-    ) async throws {
+    func fetchAndNotify(client: IMAPClient, inbox: InboxTracker, generation: Int) async throws {
         let currentLastSeen = lastSeenUID
         let uidValidity = inbox.uidValidity
         let mutedUntil = stateLock.withLock { checkpoint.mutedUntil }
         let headers = try await client.fetchHeaders(
             fromUID: currentLastSeen + 1,
+            includeMIMEHeaders: !muteNotifications && userDefaults.bool(forKey: MessagePreview.preferenceKey),
             onPush: commandPushHandler(inbox: inbox, generation: generation)
         )
         guard runState.isCurrent(generation) else { return }

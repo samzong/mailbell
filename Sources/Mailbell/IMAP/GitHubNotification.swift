@@ -5,9 +5,13 @@ struct GitHubNotification: Equatable {
     private let acceptsComments: Bool
 
     init?(fields: [String: [String]], sender: String, subject: String) {
-        guard sender == "notifications@github.com", fields["from"]?.count == 1, fields["subject"]?.count == 1,
-              let results = fields["authentication-results"], results.count == 1, Self.authenticated(results[0]),
-              let signatures = fields["dkim-signature"], signatures.count == 1,
+        guard sender == "notifications@github.com",
+              Self.fieldValues("from", in: fields)?.count == 1,
+              Self.fieldValues("subject", in: fields)?.count == 1,
+              let results = Self.fieldValues("authentication-results", in: fields),
+              results.count == 1, Self.authenticated(results[0]),
+              let signatures = Self.fieldValues("dkim-signature", in: fields),
+              signatures.count == 1,
               let tags = Self.signatureTags(signatures[0]), let headers = tags["h"] else { return nil }
 
         let signed = Set(headers.lowercased().split(separator: ":").map { $0.trimmingCharacters(in: .whitespaces) })
@@ -22,11 +26,13 @@ struct GitHubNotification: Equatable {
         let type = kind == "PR" ? "pull" : "issues"
         guard let page = URL(string: "https://github.com/\(owner)/\(repo)/\(type)/\(number)") else { return nil }
         url = page
+        let contentType = Self.fieldValues("content-type", in: fields)
         acceptsComments = subject.hasPrefix("Re: ") && tags["l"] == nil && tags["bh"]?.isEmpty == false
             && signed.isSuperset(of: ["content-type", "mime-version", "content-transfer-encoding"])
-            && fields["mime-version"] == ["1.0"] && (fields["content-transfer-encoding"]?.count ?? 0) <= 1
-            && fields["content-type"]?.count == 1
-            && fields["content-type"]?.first?.lowercased().hasPrefix("multipart/alternative;") == true
+            && Self.fieldValues("mime-version", in: fields) == ["1.0"]
+            && Self.fieldValues("content-transfer-encoding", in: fields).map { $0.count <= 1 } == true
+            && contentType?.count == 1
+            && contentType?.first?.lowercased().hasPrefix("multipart/alternative;") == true
     }
 
     func commentURL(in text: String?) -> URL? {
@@ -58,13 +64,24 @@ struct GitHubNotification: Equatable {
         }
     }
 
+    private static func fieldValues(_ name: String, in fields: [String: [String]]) -> [String]? {
+        var exact: [String]?
+        for (key, values) in fields where key.trimmingCharacters(in: .whitespaces) == name {
+            guard key == name else { return nil }
+            exact = values
+        }
+        return exact ?? []
+    }
+
     private static func signatureTags(_ signature: String) -> [String: String]? {
+        var trimmed = signature.trimmingCharacters(in: .whitespaces)
+        if trimmed.hasSuffix(";") { trimmed.removeLast() }
+        guard !trimmed.isEmpty else { return nil }
         var tags: [String: String] = [:]
-        for tag in signature.split(separator: ";") {
-            if tag.trimmingCharacters(in: .whitespaces).isEmpty { continue }
+        for tag in trimmed.split(separator: ";", omittingEmptySubsequences: false) {
             guard let separator = tag.firstIndex(of: "=") else { return nil }
             let key = tag[..<separator].trimmingCharacters(in: .whitespaces)
-            guard tags[key] == nil else { return nil }
+            guard !key.isEmpty, tags[key] == nil else { return nil }
             tags[key] = tag[tag.index(after: separator)...].trimmingCharacters(in: .whitespaces)
         }
         return tags["d"] == "github.com" ? tags : nil

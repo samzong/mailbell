@@ -109,10 +109,10 @@ Fetch the smallest useful data:
 - subject
 - received date
 - Gmail message/thread identifiers if available
-- `Authentication-Results` and `DKIM-Signature` for the optional GitHub action
-- `Content-Type`, `MIME-Version`, and `Content-Transfer-Encoding` to check how GitHub signed the message
+- `Authentication-Results` and `DKIM-Signature` for the Open in GitHub notification action
+- `Content-Type`, `MIME-Version`, and `Content-Transfer-Encoding`, only when message previews are on, to make sure that GitHub signed the message format
 
-Mailbell requests these headers together with `BODY.PEEK`. For mail from `notifications@github.com`, Mailbell checks Gmail's DKIM and DMARC results. One GitHub signature must cover the sender and subject. The subject must identify the repository, item type, and number. If these checks fail, only the default Gmail action remains.
+Mailbell requests the needed headers in one `BODY.PEEK` command. For mail from `notifications@github.com`, Mailbell checks Gmail's DKIM and DMARC results. One GitHub signature must cover the sender and subject. The subject must identify the repository, item type, and number. If these checks fail, only the default Gmail action remains.
 
 **Open in GitHub** opens that pull request or issue in the account's browser. With previews on, Mailbell can link to a specific comment or review. The signature must cover the full body and the MIME headers. The complete plain text part must fit below the preview limit. Mailbell compares the link and message ID in the final GitHub footer with the signed subject. It builds the URL locally and discards tracking parameters. The separate `Message-ID` header can be unsigned, so Mailbell ignores it. Inline comments have a different ID from the review. For those comments or any failed footer check, the button opens the page.
 

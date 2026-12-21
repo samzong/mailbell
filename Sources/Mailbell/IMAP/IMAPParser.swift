@@ -112,16 +112,23 @@ enum IMAPParser {
             }
         }
 
-        for rawLine in raw
-            .replacingOccurrences(of: "\r\n", with: "\n")
-            .split(separator: "\n", omittingEmptySubsequences: false) {
+        for rawLine in raw.split(
+            omittingEmptySubsequences: false,
+            whereSeparator: { $0 == "\r" || $0 == "\n" || $0 == "\r\n" }
+        ) {
             let line = String(rawLine)
             if line.first == " " || line.first == "\t" {
-                currentValue += " " + line.trimmingCharacters(in: .whitespaces)
+                if currentKey != nil {
+                    currentValue += " " + line.trimmingCharacters(in: .whitespaces)
+                }
             } else if let colon = line.firstIndex(of: ":") {
                 commit()
-                currentKey = line[..<colon].trimmingCharacters(in: .whitespaces)
+                currentKey = String(line[..<colon])
                 currentValue = String(line[line.index(after: colon)...]).trimmingCharacters(in: .whitespaces)
+            } else {
+                commit()
+                currentKey = nil
+                currentValue = ""
             }
         }
         commit()

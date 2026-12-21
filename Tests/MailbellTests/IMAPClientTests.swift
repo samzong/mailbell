@@ -151,13 +151,25 @@ final class IMAPClientTests: XCTestCase {
 
         XCTAssertEqual(connection.sentLines, [
             "A0001 UID FETCH 99:* (UID X-GM-THRID INTERNALDATE "
-                + "BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE AUTHENTICATION-RESULTS DKIM-SIGNATURE "
-                + "CONTENT-TYPE MIME-VERSION CONTENT-TRANSFER-ENCODING)])"
+                + "BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE AUTHENTICATION-RESULTS DKIM-SIGNATURE)])"
         ])
         XCTAssertEqual(headers.count, 1)
         XCTAssertEqual(headers.first?.uid, 99)
         XCTAssertEqual(headers.first?.gmThreadId, "987654321")
         XCTAssertEqual(headers.first?.subject, "Hi")
+    }
+
+    func testFetchHeadersRequestsMIMEHeadersOnlyWhenRequested() async throws {
+        let connection = ScriptedIMAPConnection(lines: ["A0001 OK FETCH completed"])
+        let client = IMAPClient(connection: connection)
+
+        _ = try await client.fetchHeaders(fromUID: 99, includeMIMEHeaders: true)
+
+        XCTAssertEqual(connection.sentLines, [
+            "A0001 UID FETCH 99:* (UID X-GM-THRID INTERNALDATE "
+                + "BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE AUTHENTICATION-RESULTS DKIM-SIGNATURE "
+                + "CONTENT-TYPE MIME-VERSION CONTENT-TRANSFER-ENCODING)])"
+        ])
     }
 
     func testUIDSequenceCompressesAndBatches() {
