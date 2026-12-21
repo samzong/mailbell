@@ -9,10 +9,12 @@ permissions:
 
 jobs:
   release:
-    runs-on: macos-latest
+    runs-on: macos-26
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -23,13 +25,8 @@ jobs:
           RELEASE_TAG: ${{ github.ref_name }}
         run: Scripts/check-release-tag.sh "$RELEASE_TAG" >> "$GITHUB_OUTPUT"
 
-      - name: Install Swift tools
-        run: |
-          command -v swiftlint || brew install swiftlint
-          command -v swiftformat || brew install swiftformat
-
-      - name: Build, check formatting, lint, and test
-        run: make check
+      - name: Check workflows, release tags, and Swift code
+        run: Scripts/check-ci.sh
 
       - name: Build DMG
         env:

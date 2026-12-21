@@ -63,7 +63,9 @@ Before you tag a release, update `Resources/Info.plist` and commit it. Set `CFBu
 
 For example, `v0.1.0-rc.1` and `v0.1.0` both use `0.1.0` as the short version. Give the stable build a higher build number. Use `-alpha.N`, `-beta.N`, or `-rc.N` for prereleases. Start each sequence at 1.
 
-With all tags available locally, run `Scripts/check-release-tag.sh v0.1.0-rc.1` with the proposed tag. When you push the tag, the release workflow validates the version and runs `make check` before packaging. The DMG filename includes the full version, for example `Mailbell-0.1.0-rc.1-arm64.dmg`. Only stable releases update Latest.
+Use a full clone with all release tags. Both the version and the build number must exceed those of all earlier release tags. Before you create a tag, run `Scripts/check-release-tag.sh v0.1.0-rc.1` with the proposed tag.
+
+When you push the tag, the release workflow validates the version and runs `make check` before packaging. The DMG filename includes the full version, for example `Mailbell-0.1.0-rc.1-arm64.dmg`. Only stable releases update Latest.
 
 ## License
 

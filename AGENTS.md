@@ -87,9 +87,12 @@ For behavior touching notifications, login items, app bundle metadata, or launch
 | --- | --- | --- |
 | Swift 6 build, formatting, strict lint, tests | `make check` | Validate macOS app / validate and Release / release |
 | DMG integrity | `make dmg`, then `hdiutil verify <dmg>` | validate and release |
+| Workflows and shell scripts | `actionlint` and `shellcheck Scripts/*.sh` | validate and release |
+| Release policy examples | `Scripts/test-release-tag.sh` | validate and release |
 | Release version and build number | `Scripts/check-release-tag.sh <tag>` with all tags | release only |
 | Website build | `idoc --dir=website` with the workflow configuration | idoc / build |
 
+On Apple silicon, run `Scripts/check-ci.sh` to download the pinned tools and run the same checks as CI before packaging.
 Review product behavior, compatibility, and public copy manually. CI does not exercise real Gmail, sleep and wake, or installed notification delivery.
 As of 2026-12-21, main has no required status checks. Use `gate-miss` for missed defects and `gate-false-block` for false failures.
 
