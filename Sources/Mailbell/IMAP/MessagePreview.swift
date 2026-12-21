@@ -1,13 +1,23 @@
 import Foundation
 
-enum MessagePreview {
+struct MessagePreview {
+    let text: String?
+    let completePlainText: String?
+
     static let preferenceKey = "mailbell.showMessagePreview"
     static let byteLimit = 4096
 
-    static func decode(_ data: Data, part: PreviewPart) -> String? {
-        guard data.count <= byteLimit, let bytes = transferDecoded(data, encoding: part.encoding),
-              let text = decodeText(bytes, charset: part.charset) else { return nil }
-        let plain = part.subtype == "HTML" ? plainText(text) : text
+    init?(data: Data, part: PreviewPart) {
+        var complete = part.isPrimaryAlternative && part.octets == data.count && data.count < Self.byteLimit
+        guard data.count <= Self.byteLimit,
+              let bytes = Self.transferDecoded(data, encoding: part.encoding, complete: &complete),
+              let decoded = Self.decodeText(bytes, charset: part.charset, complete: &complete) else { return nil }
+        let validCharset = part.charset == "UTF-8" || (part.charset == "US-ASCII" && bytes.allSatisfy { $0 < 128 })
+        completePlainText = complete && validCharset ? decoded : nil
+        text = Self.summary(part.subtype == "HTML" ? Self.plainText(decoded) : decoded)
+    }
+
+    private static func summary(_ plain: String) -> String? {
         let lines = plain.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
         var reply: [String] = []
         for line in lines {
@@ -32,10 +42,11 @@ enum MessagePreview {
         return preview.count > 100 ? String(preview.prefix(99)) + "…" : preview
     }
 
-    private static func transferDecoded(_ data: Data, encoding: String) -> Data? {
+    private static func transferDecoded(_ data: Data, encoding: String, complete: inout Bool) -> Data? {
         switch encoding {
         case "BASE64":
             let encoded = data.filter { ![9, 10, 13, 32].contains($0) }
+            complete = complete && encoded.count.isMultiple(of: 4)
             return Data(base64Encoded: encoded.dropLast(encoded.count % 4))
         case "QUOTED-PRINTABLE":
             var bytes = Data()
@@ -51,10 +62,12 @@ enum MessagePreview {
                     remaining = tail.dropFirst()
                 } else if remaining.count >= 2, let hex = String(data: remaining.prefix(2), encoding: .ascii),
                           let value = UInt8(hex, radix: 16) {
+                    complete = complete && hex.allSatisfy(\.isHexDigit)
                     bytes.append(value)
                     remaining = remaining.dropFirst(2)
-                } else if !remaining.isEmpty {
-                    bytes.append(first)
+                } else {
+                    complete = false
+                    if !remaining.isEmpty { bytes.append(first) }
                 }
             }
             return bytes
@@ -63,13 +76,12 @@ enum MessagePreview {
         }
     }
 
-    private static func decodeText(_ bytes: Data, charset: String) -> String? {
+    private static func decodeText(_ bytes: Data, charset: String, complete: inout Bool) -> String? {
         let declared = MIMEHeaderDecoder.stringEncoding(forCharset: charset[...])
         let encoding: String.Encoding = declared == .ascii ? .utf8 : declared
         for length in 0 ... min(3, bytes.count) {
-            if let text = String(data: bytes.dropLast(length), encoding: encoding) {
-                return text
-            }
+            if let text = String(data: bytes.dropLast(length), encoding: encoding) { return text }
+            complete = false
         }
         let firstLine = bytes.prefix { $0 != 10 && $0 != 13 }
         return String(data: firstLine, encoding: encoding)

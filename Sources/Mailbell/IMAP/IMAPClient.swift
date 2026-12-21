@@ -198,10 +198,14 @@ final class IMAPClient {
     /// Fetches headers for UIDs in `[fromUID, *]` (i.e. UID >= fromUID).
     /// Resets the inactivity deadline on every line/literal read so large
     /// backlogs do not get discarded by a fixed total timeout.
-    func fetchHeaders(fromUID: Int, onPush: (IdleEvent) -> Void = { _ in }) async throws -> [MessageHeader] {
+    func fetchHeaders(
+        fromUID: Int, includeMIMEHeaders: Bool = false, onPush: (IdleEvent) -> Void = { _ in }
+    ) async throws -> [MessageHeader] {
         try await withInactivityTimeout(commandTimeout) { watchdog in
             let tag = nextTag()
-            let fields = "BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)]"
+            var names = "FROM SUBJECT DATE AUTHENTICATION-RESULTS DKIM-SIGNATURE"
+            if includeMIMEHeaders { names += " CONTENT-TYPE MIME-VERSION CONTENT-TRANSFER-ENCODING" }
+            let fields = "BODY.PEEK[HEADER.FIELDS (\(names))]"
             try await connection.send("\(tag) UID FETCH \(fromUID):* (UID X-GM-THRID INTERNALDATE \(fields))")
 
             var headers: [MessageHeader] = []
@@ -227,7 +231,7 @@ final class IMAPClient {
         }
     }
 
-    func fetchPreview(uid: Int, isEnabled: () -> Bool, onPush: (IdleEvent) -> Void) async throws -> String? {
+    func fetchPreview(uid: Int, isEnabled: () -> Bool, onPush: (IdleEvent) -> Void) async throws -> MessagePreview? {
         guard isEnabled(), let structure = try await previewField("BODYSTRUCTURE", uid: uid, onPush: onPush),
               let part = PreviewPart.parse(structure.line, uid: uid),
               isEnabled() else { return nil }
@@ -235,7 +239,7 @@ final class IMAPClient {
         let field = "BODY.PEEK[\(part.section)]<0.\(MessagePreview.byteLimit)>"
         guard let body = try await previewField(field, uid: uid, onPush: onPush),
               isEnabled(), let data = part.body(in: body.line, literal: body.literal, uid: uid) else { return nil }
-        return MessagePreview.decode(data, part: part)
+        return MessagePreview(data: data, part: part)
     }
 
     private func previewField(

@@ -17,17 +17,20 @@ enum IMAPParser {
         // swiftlint:disable:next optional_data_string_conversion
         let raw = String(decoding: headerBlock, as: UTF8.self)
         let fields = parseHeaderFields(raw)
-        let from = fields["from"] ?? "Unknown sender"
+        let from = fields["from"]?.last ?? "Unknown sender"
+        let subject = MIMEHeaderDecoder.decode(fields["subject"]?.last ?? "(no subject)")
         let mailbox = #/(?:"[^"<>]*"[ \t]*|[^"<>,;:]*)<([^<>\s@,;"]+@[a-zA-Z0-9.-]+)>/#
 
+        let address = from.wholeMatch(of: mailbox).map { String($0.1) }
         return MessageHeader(
             uid: uid,
             from: MIMEHeaderDecoder.decode(from),
-            subject: MIMEHeaderDecoder.decode(fields["subject"] ?? "(no subject)"),
-            date: fields["date"] ?? "",
+            subject: subject,
+            date: fields["date"]?.last ?? "",
             gmThreadId: thrid,
             receivedAt: parseInternalDate(attributes),
-            senderAddress: from.wholeMatch(of: mailbox).map { String($0.1) }
+            senderAddress: address,
+            gitHub: GitHubNotification(fields: fields, sender: address ?? from, subject: subject)
         )
     }
 
@@ -98,27 +101,34 @@ enum IMAPParser {
         return Int(line[open.upperBound ..< close.lowerBound])
     }
 
-    static func parseHeaderFields(_ raw: String) -> [String: String] {
-        var fields: [String: String] = [:]
+    static func parseHeaderFields(_ raw: String) -> [String: [String]] {
+        var fields: [String: [String]] = [:]
         var currentKey: String?
         var currentValue = ""
 
         func commit() {
             if let key = currentKey {
-                fields[key.lowercased()] = currentValue.trimmingCharacters(in: .whitespaces)
+                fields[key.lowercased(), default: []].append(currentValue.trimmingCharacters(in: .whitespaces))
             }
         }
 
-        for rawLine in raw
-            .replacingOccurrences(of: "\r\n", with: "\n")
-            .split(separator: "\n", omittingEmptySubsequences: false) {
+        for rawLine in raw.split(
+            omittingEmptySubsequences: false,
+            whereSeparator: { $0 == "\r" || $0 == "\n" || $0 == "\r\n" }
+        ) {
             let line = String(rawLine)
             if line.first == " " || line.first == "\t" {
-                currentValue += " " + line.trimmingCharacters(in: .whitespaces)
+                if currentKey != nil {
+                    currentValue += " " + line.trimmingCharacters(in: .whitespaces)
+                }
             } else if let colon = line.firstIndex(of: ":") {
                 commit()
-                currentKey = String(line[line.startIndex ..< colon])
+                currentKey = String(line[..<colon])
                 currentValue = String(line[line.index(after: colon)...]).trimmingCharacters(in: .whitespaces)
+            } else {
+                commit()
+                currentKey = nil
+                currentValue = ""
             }
         }
         commit()

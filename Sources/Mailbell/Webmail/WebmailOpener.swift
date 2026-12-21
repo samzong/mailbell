@@ -68,7 +68,7 @@ enum WebmailOpener {
         guard context.fileManager.fileExists(atPath: executable.path) else {
             return mergeFallback(
                 await openWithApplication(url: url, appURL: appURL, workspace: context.workspace),
-                message: "Could not open Gmail with the selected Chrome profile."
+                message: "Could not open \(destinationName(for: url)) with the selected Chrome profile."
             )
         }
 
@@ -81,7 +81,7 @@ enum WebmailOpener {
         } catch {
             return mergeFallback(
                 await openWithApplication(url: url, appURL: appURL, workspace: context.workspace),
-                message: "Could not open Gmail with the selected Chrome profile."
+                message: "Could not open \(destinationName(for: url)) with the selected Chrome profile."
             )
         }
     }
@@ -106,7 +106,7 @@ enum WebmailOpener {
                         outcome = openWithSystemDefault(
                             url,
                             workspace: .shared,
-                            fallbackMessage: "Could not open Gmail with the selected browser."
+                            fallbackMessage: "Could not open \(destinationName(for: url)) with the selected browser."
                         )
                     }
                     continuation.resume(returning: outcome)
@@ -129,7 +129,11 @@ enum WebmailOpener {
         if let fallbackMessage {
             return .failed(message: fallbackMessage)
         }
-        return .failed(message: "Could not open Gmail.")
+        return .failed(message: "Could not open \(destinationName(for: url)).")
+    }
+
+    private static func destinationName(for url: URL) -> String {
+        url.host == "github.com" ? "GitHub" : "Gmail"
     }
 
     private static func mergeFallback(_ outcome: WebmailOpenOutcome, message: String) -> WebmailOpenOutcome {

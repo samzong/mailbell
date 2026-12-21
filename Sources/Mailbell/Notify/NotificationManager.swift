@@ -57,7 +57,9 @@ enum NotificationPostResult {
 
 @MainActor
 final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
-    static let shared = NotificationManager()
+    static let shared = NotificationManager(linkAction: NotificationLinkAction(
+        identifier: "mailbell.openGitHubItem", title: "Open in GitHub", host: "github.com", destination: \.gitHubURL
+    ))
 
     private let linkAction: NotificationLinkAction?
     var openLinkHandler: (@MainActor (UUID?, URL) async -> Void)?
@@ -134,10 +136,12 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     func request(
         for header: MessageHeader, account: MailAccount, accounts: [MailAccount], preferences: UserDefaults = .standard
     ) -> UNNotificationRequest {
+        var header = header
+        if !preferences.bool(forKey: MessagePreview.preferenceKey) { header.preview = nil }
         let content = UNMutableNotificationContent()
         content.title = NotificationText.title(for: header, account: account, accounts: accounts)
         let subject = NotificationText.singleLine(header.subject)
-        if let preview = header.preview, preferences.bool(forKey: MessagePreview.preferenceKey) {
+        if let preview = header.preview?.text {
             content.subtitle = subject
             content.body = preview
         } else {
