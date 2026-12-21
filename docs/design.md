@@ -110,8 +110,11 @@ Fetch the smallest useful data:
 - received date
 - Gmail message/thread identifiers if available
 - `Authentication-Results` and `DKIM-Signature` for the optional GitHub action
+- `Content-Type`, `MIME-Version`, and `Content-Transfer-Encoding` to check how GitHub signed the message
 
-Mailbell requests these headers together with `BODY.PEEK`. For mail from `notifications@github.com`, Mailbell checks Gmail's DKIM and DMARC results and requires one GitHub signature that covers the sender and subject. The subject must identify the repository, item type, and number. **Open in GitHub** opens that pull request or issue in the account's browser. Mailbell ignores unsigned comment links. If the headers are ambiguous, only the default Gmail action remains.
+Mailbell requests these headers together with `BODY.PEEK`. For mail from `notifications@github.com`, Mailbell checks Gmail's DKIM and DMARC results. One GitHub signature must cover the sender and subject. The subject must identify the repository, item type, and number. If these checks fail, only the default Gmail action remains.
+
+**Open in GitHub** opens that pull request or issue in the account's browser. With previews on, Mailbell can link to a specific comment or review. The signature must cover the full body and the MIME headers. The complete plain text part must fit below the preview limit. Mailbell compares the link and message ID in the final GitHub footer with the signed subject. It builds the URL locally and discards tracking parameters. The separate `Message-ID` header can be unsigned, so Mailbell ignores it. Inline comments have a different ID from the review. For those comments or any failed footer check, the button opens the page.
 
 Message previews are off by default. For an eligible notification, check the preference and notification permission before requesting the MIME structure. Use a partial `BODY.PEEK` request for at most 4096 encoded bytes of inline text. Prefer plain text and strip HTML locally without loading remote resources. Skip attachments. If the preview is unavailable, keep the subject in the notification body. Never log or persist the preview in Mailbell.
 

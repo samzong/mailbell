@@ -30,7 +30,7 @@ enum IMAPParser {
             gmThreadId: thrid,
             receivedAt: parseInternalDate(attributes),
             senderAddress: address,
-            gitHubURL: GitHubNotification.url(fields: fields, sender: address ?? from, subject: subject)
+            gitHub: GitHubNotification(fields: fields, sender: address ?? from, subject: subject)
         )
     }
 

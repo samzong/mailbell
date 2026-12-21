@@ -15,11 +15,11 @@ Mailbell runs on your Mac. It connects directly to Google (OAuth and Gmail IMAP)
 Mailbell stores access and refresh tokens in the macOS Keychain. The packaged app includes the desktop OAuth client configuration in its Info.plist.
 
 - **Account email addresses**, connection/checkpoint state, and non-secret UI preferences — stored in app preferences (`UserDefaults`)
-- **Message headers** used for notifications: sender, subject, date, and identifiers needed to open the thread in Gmail Web — fetched over IMAP when new mail arrives; not written to a remote Mailbell server. Mailbell also reads the `Authentication-Results` and `DKIM-Signature` headers to check whether GitHub signed the sender and subject. It uses the subject to open the pull request or issue.
+- **Message headers** used for notifications: sender, subject, date, and identifiers needed to open the thread in Gmail Web — fetched over IMAP when new mail arrives; not written to a remote Mailbell server. Mailbell also reads the `Authentication-Results` and `DKIM-Signature` headers to check whether GitHub signed the sender and subject. It uses the subject to open the pull request or issue. Mailbell also reads `Content-Type`, `MIME-Version`, and `Content-Transfer-Encoding` to check the message format against the signature.
 
 The v0.0.4 download does not include the GitHub action, message previews, or inbox counts. These features are available in builds from the main branch.
 
-- **Message previews** are off by default. If you turn them on, Mailbell reads up to 4 KB from a text part of each new message. Mailbell also reads the message structure, which can include attachment names, types, and sizes. Mailbell does not save previews. macOS can retain them in Notification Center.
+- **Message previews** are off by default. If you turn them on, Mailbell reads up to 4 KB from a text part of each new message. Mailbell also reads the message structure, which can include attachment names, types, and sizes. With previews on, Mailbell can use the same 4 KB to open a specific GitHub comment or review. It does not fetch more text for this action. Mailbell does not save previews. macOS can retain them in Notification Center.
 - **Inbox counts** for the optional menu bar counter: unread and total message numbers read over IMAP; kept in memory only
 
 ### Sent to Google (by design)

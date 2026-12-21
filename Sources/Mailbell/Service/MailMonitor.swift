@@ -263,10 +263,12 @@ extension MailMonitor {
         }
         if previewError == nil, enabled(), await canSubmitNotification() {
             do {
-                notification.preview = try await client.fetchPreview(
+                let preview = try await client.fetchPreview(
                     uid: header.uid, isEnabled: enabled,
                     onPush: commandPushHandler(inbox: inbox, generation: generation)
                 )
+                notification.preview = preview?.text
+                notification.gitHub?.selectComment(in: preview?.completePlainText)
             } catch {
                 previewError = error
             }

@@ -151,7 +151,8 @@ final class IMAPClientTests: XCTestCase {
 
         XCTAssertEqual(connection.sentLines, [
             "A0001 UID FETCH 99:* (UID X-GM-THRID INTERNALDATE "
-                + "BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE AUTHENTICATION-RESULTS DKIM-SIGNATURE)])"
+                + "BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE AUTHENTICATION-RESULTS DKIM-SIGNATURE "
+                + "CONTENT-TYPE MIME-VERSION CONTENT-TRANSFER-ENCODING)])"
         ])
         XCTAssertEqual(headers.count, 1)
         XCTAssertEqual(headers.first?.uid, 99)

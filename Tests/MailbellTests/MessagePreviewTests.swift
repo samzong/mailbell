@@ -43,7 +43,7 @@ final class MessagePreviewTests: XCTestCase {
         var pushes: [IMAPClient.IdleEvent] = []
         let client = IMAPClient(connection: connection)
         let result = try await client.fetchPreview(uid: 7, isEnabled: { true }, onPush: { pushes.append($0) })
-        XCTAssertEqual(result, "Thanks! ☕")
+        XCTAssertEqual(result?.text, "Thanks! ☕")
         XCTAssertEqual(pushes, [.newMessages(exists: 4)])
         XCTAssertEqual(connection.sentLines.last, "A0002 UID FETCH 7 (UID BODY.PEEK[1.2]<0.4096>)")
     }
@@ -64,7 +64,7 @@ final class MessagePreviewTests: XCTestCase {
         let part = PreviewPart(section: "1", subtype: "HTML", charset: "UTF-8", encoding: "8BIT")
         let link = #"<a title="2 > 1" href="https://example.test/hidden">Read</a>"#
         for suffix in [#"<div id="divRplyFwdMsg">Old</div>"#, "<p>&#62; Old</p>", #"<a title="incomplete > secret"#] {
-            XCTAssertEqual(MessagePreview.decode(Data((link + suffix).utf8), part: part), "Read")
+            XCTAssertEqual(MessagePreview(data: Data((link + suffix).utf8), part: part)?.text, "Read")
         }
     }
 
@@ -87,11 +87,11 @@ final class MessagePreviewTests: XCTestCase {
             "Alex <dev@example.test>\nwrote:",
             "---------- Forwarded message ---------"
         ] {
-            XCTAssertEqual(MessagePreview.decode(Data("Yes\n\n\(marker)\n> Old".utf8), part: text), "Yes")
+            XCTAssertEqual(MessagePreview(data: Data("Yes\n\n\(marker)\n> Old".utf8), part: text)?.text, "Yes")
         }
         let part = PreviewPart(section: "1", subtype: "HTML", charset: "UTF-8", encoding: "8BIT")
         let html = #"<img alt="<!--"><!-- note --><a title="2 > 1" href="https://example.test/hidden">Read</a>"#
-        XCTAssertEqual(MessagePreview.decode(Data(html.utf8), part: part), "Read")
+        XCTAssertEqual(MessagePreview(data: Data(html.utf8), part: part)?.text, "Read")
     }
 
     func testInvalidFilenameDoesNotConsumeTheNextMessage() async throws {
@@ -102,7 +102,7 @@ final class MessagePreviewTests: XCTestCase {
             "* 2 FETCH (UID 8 BODY[1]<0> {4}", ")", "A0003 OK done"
         ], byteChunks: [Data([0xE9]), Data([65]), Data("Yes".utf8).base64EncodedData()])
         let client = IMAPClient(connection: connection)
-        let first: String?
+        let first: MessagePreview?
         do {
             first = try await client.fetchPreview(uid: 7, isEnabled: { true }, onPush: { _ in })
         } catch {
@@ -110,7 +110,7 @@ final class MessagePreviewTests: XCTestCase {
         }
         let next = try await client.fetchPreview(uid: 8, isEnabled: { true }, onPush: { _ in })
         XCTAssertNil(first)
-        XCTAssertEqual(next, "Yes")
+        XCTAssertEqual(next?.text, "Yes")
     }
 
     func testDeniedNotificationsPreventPreviewRequests() async throws {
@@ -191,6 +191,6 @@ final class MessagePreviewTests: XCTestCase {
     }
 
     private func preview(_ connection: ScriptedIMAPConnection) async throws -> String? {
-        try await IMAPClient(connection: connection).fetchPreview(uid: 7, isEnabled: { true }, onPush: { _ in })
+        try await IMAPClient(connection: connection).fetchPreview(uid: 7, isEnabled: { true }, onPush: { _ in })?.text
     }
 }

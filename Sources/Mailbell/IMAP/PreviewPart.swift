@@ -5,6 +5,8 @@ struct PreviewPart {
     let subtype: String
     let charset: String
     let encoding: String
+    var octets: Int?
+    var isPrimaryAlternative = false
 
     static func readResponse(
         _ first: String, structure: Bool, connection: any IMAPClientTransport
@@ -119,7 +121,12 @@ private enum Field {
             if kind == "SIGNED" { return first.preview(path: path + [1]) }
             var html: PreviewPart?
             for (index, child) in parts.enumerated() {
-                guard let part = child.preview(path: path + [index + 1]) else { continue }
+                guard var part = child.preview(path: path + [index + 1]) else { continue }
+                if path.isEmpty, kind == "ALTERNATIVE", parts.count == 2, index == 0,
+                   part.section == "1", part.subtype == "PLAIN",
+                   let second = parts[1].items, second.count >= 2, second[0].text == "TEXT", second[1].text == "HTML" {
+                    part.isPrimaryAlternative = true
+                }
                 if kind != "ALTERNATIVE" || part.subtype == "PLAIN" { return part }
                 html = part
             }
@@ -132,7 +139,10 @@ private enum Field {
               allowsInline(parameters: 2, disposition: 9) else { return nil }
         let section = path.isEmpty ? "1" : path.map(String.init).joined(separator: ".")
         let charset = fields[2].parameter("CHARSET") ?? "UTF-8"
-        return PreviewPart(section: section, subtype: subtype, charset: charset, encoding: encoding)
+        return PreviewPart(
+            section: section, subtype: subtype, charset: charset, encoding: encoding,
+            octets: fields[6].text.flatMap(Int.init)
+        )
     }
 
     private func allowsInline(parameters: Int, disposition: Int) -> Bool {
