@@ -1,5 +1,5 @@
-@testable import mailbell
 import Foundation
+@testable import mailbell
 import XCTest
 
 final class MuteNotificationsTests: XCTestCase {
@@ -122,7 +122,7 @@ final class MuteNotificationsTests: XCTestCase {
         let idle = expectation(description: "caught up")
         let connection = HoldingScriptedConnection(
             lines: Self.examineLines(uidNext: 104)
-                + (101...103).flatMap { Self.fetchLines(uid: $0, receivedAt: Date()) }
+                + (101 ... 103).flatMap { Self.fetchLines(uid: $0, receivedAt: Date()) }
                 + ["A0003 OK UID FETCH completed", "+ idling"],
             onSend: { if $0.hasSuffix(" IDLE") { idle.fulfill() } }
         )

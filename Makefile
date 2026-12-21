@@ -34,7 +34,7 @@ RESET := \033[0m
 
 # -- Development --------------------------------------------------------------
 
-.PHONY: build app run test lint format check
+.PHONY: build app run test lint format format-check check
 
 build: ## Build debug artifacts
 	$(SWIFT) build -c debug
@@ -54,13 +54,10 @@ lint: ## Run SwiftLint
 format: ## Format sources
 	$(SWIFTFORMAT) Sources Tests
 
-check: ## Run build, lint, and tests
-	@printf '\n$(BOLD)[1/3] Building$(RESET)\n'
-	@$(MAKE) --no-print-directory build
-	@printf '\n$(BOLD)[2/3] Running lint$(RESET)\n'
-	@$(MAKE) --no-print-directory lint
-	@printf '\n$(BOLD)[3/3] Running tests$(RESET)\n'
-	@$(MAKE) --no-print-directory test
+format-check: ## Check Swift formatting without writing files
+	$(SWIFTFORMAT) Sources Tests --lint
+
+check: build format-check lint test ## Build, check formatting, lint, and run tests
 	@printf '\n$(GREEN)[ok] All checks passed$(RESET)\n\n'
 
 # -- Packaging ----------------------------------------------------------------

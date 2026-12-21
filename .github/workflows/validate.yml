@@ -14,10 +14,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install SwiftLint if missing
-        run: command -v swiftlint || brew install swiftlint
+      - name: Install Swift tools
+        run: |
+          command -v swiftlint || brew install swiftlint
+          command -v swiftformat || brew install swiftformat
 
-      - name: Build, lint, and test
+      - name: Build, check formatting, lint, and test
         run: make check
 
       - name: Build and verify DMG

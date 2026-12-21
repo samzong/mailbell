@@ -22,7 +22,7 @@ final class MailMonitor: @unchecked Sendable {
 
     /// Randomized IDLE re-arm range below RFC 2177's 29-minute server limit
     /// so multiple accounts do not re-arm in lockstep.
-    static let defaultIdleTimeoutRange: ClosedRange<TimeInterval> = (22 * 60)...(26 * 60)
+    static let defaultIdleTimeoutRange: ClosedRange<TimeInterval> = (22 * 60) ... (26 * 60)
     static let maxBackoffSeconds: TimeInterval = 60
 
     let stateLock = NSLock()
@@ -53,7 +53,7 @@ final class MailMonitor: @unchecked Sendable {
         },
         backoffDelayProvider: @escaping BackoffDelayProvider = { cap in
             let clamped = max(cap, 0.5)
-            return TimeInterval.random(in: (clamped * 0.5)...clamped)
+            return TimeInterval.random(in: (clamped * 0.5) ... clamped)
         },
         canSubmitNotification: @escaping @Sendable () async -> Bool = {
             await NotificationManager.shared.requestAuthorizationIfNeeded().canSubmit

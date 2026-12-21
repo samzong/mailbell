@@ -26,7 +26,7 @@ enum MIMEHeaderDecoder {
             if !followsEncodedWord || decoded == nil || !text.allSatisfy(\.isWhitespace) {
                 result += text
             }
-            result += decoded ?? String(remainder[start.lowerBound..<end.upperBound])
+            result += decoded ?? String(remainder[start.lowerBound ..< end.upperBound])
             remainder = parts[2][end.upperBound...]
             followsEncodedWord = decoded != nil
         }

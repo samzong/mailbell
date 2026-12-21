@@ -1,6 +1,6 @@
 # Privacy Policy
 
-**Last updated:** December 20, 2026
+**Last updated:** December 21, 2026
 
 Mailbell ("the app") is a macOS menu bar application published by [samzong](https://github.com/samzong). This policy describes what data the app handles and how.
 
@@ -12,9 +12,13 @@ Mailbell runs on your Mac. It connects directly to Google (OAuth and Gmail IMAP)
 
 ### On your Mac (local only)
 
-- **OAuth tokens** (access and refresh tokens) and optional **OAuth client secret** — stored in the macOS Keychain
+Mailbell stores access and refresh tokens in the macOS Keychain. The packaged app includes the desktop OAuth client configuration in its Info.plist.
+
 - **Account email addresses**, connection/checkpoint state, and non-secret UI preferences — stored in app preferences (`UserDefaults`)
 - **Message headers** used for notifications: sender, subject, date, and identifiers needed to open the thread in Gmail Web — fetched over IMAP when new mail arrives; not written to a remote Mailbell server
+
+The v0.0.4 download does not include message previews or inbox counts. These features are available in builds from the main branch.
+
 - **Message previews** are off by default. If you turn them on, Mailbell reads up to 4 KB from a text part of each new message. Mailbell also reads the message structure, which can include attachment names, types, and sizes. Mailbell does not save previews. macOS can retain them in Notification Center.
 - **Inbox counts** for the optional menu bar counter: unread and total message numbers read over IMAP; kept in memory only
 
@@ -46,7 +50,7 @@ There is no default integration that shares your mail content with other third p
 
 ## Your choices
 
-- **Sign in / sign out** — disconnecting removes stored tokens for that account from the Keychain (per app behavior)
+- **Remove** requests deletion of the account’s tokens from the Keychain. If deletion fails, tokens can remain after the account disappears from Mailbell.
 - **Revoke access** — you can revoke the app's Google access in your [Google Account security settings](https://myaccount.google.com/permissions)
 - **Uninstall** — remove the app from Applications; remove Keychain items and preferences if you want to clear local state
 

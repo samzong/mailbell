@@ -180,24 +180,21 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
 
     nonisolated func userNotificationCenter(
         _: UNUserNotificationCenter,
-        didReceive response: UNNotificationResponse,
-        withCompletionHandler completionHandler: @escaping () -> Void
-    ) {
-        if let urlString = response.notification.request.content.userInfo[notificationWebmailURLKey] as? String,
-           let url = URL(string: urlString) {
-            let accountID = (response.notification.request.content.userInfo[notificationAccountIDKey] as? String)
-                .flatMap(UUID.init(uuidString:))
-            Task { @MainActor in
-                if let webmailOpenHandler {
-                    await webmailOpenHandler(accountID, url)
-                } else {
-                    NSWorkspace.shared.open(url)
-                }
-                completionHandler()
-            }
-            return
+        didReceive response: UNNotificationResponse
+    ) async {
+        let info = response.notification.request.content.userInfo
+        guard let urlString = info[notificationWebmailURLKey] as? String,
+              let url = URL(string: urlString) else { return }
+        let accountID = (info[notificationAccountIDKey] as? String).flatMap(UUID.init(uuidString:))
+        await openWebmail(accountID: accountID, url: url)
+    }
+
+    private func openWebmail(accountID: UUID?, url: URL) async {
+        if let webmailOpenHandler {
+            await webmailOpenHandler(accountID, url)
+        } else {
+            NSWorkspace.shared.open(url)
         }
-        completionHandler()
     }
 }
 

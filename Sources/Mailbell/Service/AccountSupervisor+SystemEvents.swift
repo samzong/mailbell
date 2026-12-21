@@ -88,7 +88,7 @@ final class WorkspaceObserverBox: @unchecked Sendable {
 extension AccountSupervisor {
     static let defaultReconnectDebounceNanoseconds: UInt64 = 500_000_000
     static let defaultStaggerStepNanoseconds: UInt64 = 250_000_000
-    static let defaultStaggerJitterRange: ClosedRange<UInt64> = 0...150_000_000
+    static let defaultStaggerJitterRange: ClosedRange<UInt64> = 0 ... 150_000_000
 
     func setupNetworkMonitoring() {
         pathMonitor.pathUpdateHandler = { [weak self] path in

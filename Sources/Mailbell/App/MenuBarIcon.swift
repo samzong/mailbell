@@ -111,6 +111,7 @@ enum MenuBarIcon {
 
     private static func drawOutlinedBell(in context: CGContext) {
         context.saveGState()
+        let bell = Self.bell
         context.addPath(bell)
         context.clip()
         // A double-width stroke clipped to the bell keeps the outline inside the filled shape's bounds.
@@ -149,7 +150,7 @@ enum MenuBarIcon {
         CGPoint(x: horizontal, y: vertical)
     }
 
-    private static let bell: CGPath = {
+    private static var bell: CGPath {
         let path = CGMutablePath()
         path.move(to: point(24, 8))
         path.addCurve(to: point(34, 18), control1: point(29.52, 8), control2: point(34, 12.48))
@@ -161,18 +162,20 @@ enum MenuBarIcon {
         path.addCurve(to: point(24, 8), control1: point(14, 12.48), control2: point(18.48, 8))
         path.closeSubpath()
         return path
-    }()
+    }
 
     /// The envelope flap that cuts across the bell, as its two edges.
     /// Each edge is cut on its own: one even-odd cut of both would fill the overlap at the tip again.
-    private static let flapEdges: [CGPath] = [6, 42].map { horizontal in
-        let path = CGMutablePath()
-        path.move(to: point(horizontal, 15))
-        path.addLine(to: point(24, 28))
-        return path
+    private static var flapEdges: [CGPath] {
+        [6, 42].map { horizontal in
+            let path = CGMutablePath()
+            path.move(to: point(horizontal, 15))
+            path.addLine(to: point(24, 28))
+            return path
+        }
     }
 
-    private static let clapper: CGPath = {
+    private static var clapper: CGPath {
         let path = CGMutablePath()
         path.move(to: point(19.4, 39))
         path.addLine(to: point(28.6, 39))
@@ -180,5 +183,5 @@ enum MenuBarIcon {
         path.addCurve(to: point(19.4, 39), control1: point(21.77, 42.74), control2: point(19.85, 41.18))
         path.closeSubpath()
         return path
-    }()
+    }
 }

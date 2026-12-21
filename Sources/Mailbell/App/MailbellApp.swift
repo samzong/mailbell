@@ -192,7 +192,7 @@ struct SettingsView: View {
                 Toggle("Mute desktop notifications", isOn: $appState.muteNotifications)
                 Text(
                     "Keep the menu bar counter updating without notification banners. Mail that arrives " +
-                    "while muted, or is still waiting when you mute, is not notified later."
+                        "while muted, or is still waiting when you mute, is not notified later."
                 )
                 .font(.caption)
                 .foregroundStyle(.secondary)
