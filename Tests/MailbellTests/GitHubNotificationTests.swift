@@ -6,33 +6,40 @@ final class GitHubNotificationTests: XCTestCase {
     private let sample = """
     From: Reviewer <notifications@github.com>
     Subject: Re: [org/project] Follow up (PR #21)
-    List-ID: org/project <project.org.github.com>
-    Message-ID: <org/project/pull/21/c42@github.com>
+    DKIM-Signature: v=1; d=github.com; s=example;
+        h=From:From:Subject:Subject:To;
     Authentication-Results: mx.google.com;
         dkim=pass header.i=@github.com header.s=example;
         dmarc=pass (p=REJECT) header.from=github.com
     """
 
     @MainActor
-    func testCommentActionPreservesTheGmailThreadAndIgnoresLinksInTheSubject() throws {
+    func testGitHubButtonUsesOnlyTheSignedTargetAndPreservesTheGmailThread() throws {
         let raw = sample.replacingOccurrences(of: "Follow up", with: "https://github.com/other/repo/issues/1")
-        let message = try parse(raw)
+        let message = try parse(raw + "\nList-ID: other/repo <repo.other.github.com>"
+            + "\nMessage-ID: <other/repo/pull/99/c42@github.com>")
         let manager = NotificationManager.shared
         let account = MailAccount(providerID: .gmail, email: "test@example.org")
         let content = manager.request(for: message, account: account, accounts: []).content
-        let link = manager.destination(for: "mailbell.openGitHub", in: content)
-        XCTAssertEqual(link?.absoluteString, "https://github.com/org/project/pull/21#issuecomment-42")
+        let link = manager.destination(for: "mailbell.openGitHubItem", in: content)
+        XCTAssertEqual(link?.absoluteString, "https://github.com/org/project/pull/21")
         XCTAssertEqual(
             manager.destination(for: UNNotificationDefaultActionIdentifier, in: content),
             NotificationManager.webmailURL(for: message, account: account)
         )
     }
 
+    func testIssueFromManagedUserRepository() throws {
+        let raw = sample.replacingOccurrences(of: "Re: [org/", with: "[dev_team/")
+            .replacingOccurrences(of: "(PR #21)", with: "(Issue #7)")
+        XCTAssertEqual(try parse(raw).gitHubURL?.absoluteString, "https://github.com/dev_team/project/issues/7")
+    }
+
     func testAuthenticationDoesNotDependOnMethodOrder() throws {
         let reordered = sample.replacingOccurrences(
             of: "mx.google.com;", with: "mx.google.com; spf=pass (sender domain) smtp.mailfrom=github.com;"
         ) + "; dara=pass header.i=@example.org"
-        XCTAssertEqual(try parse(reordered).gitHubURL?.fragment, "issuecomment-42")
+        XCTAssertEqual(try parse(reordered).gitHubURL?.path, "/org/project/pull/21")
         XCTAssertNil(try parse(reordered + "; dmarc=fail header.from=github.com").gitHubURL)
     }
 
@@ -46,16 +53,23 @@ final class GitHubNotificationTests: XCTestCase {
             ("dkim=pass header.i=@github.com", "spf=pass (note; dkim=pass header.i=@github.com; ignored)"),
             ("dmarc=pass", "dmarc=fail"),
             ("header.from=github.com", "header.from=example.org"),
-            ("project.org.github.com", "other.org.github.com"),
-            ("project", ".."),
-            ("pull/21", "pull/21?redirect"),
-            ("c42@github.com>", "c42@github.com.invalid>")
+            ("d=github.com;", "d=example.org;"),
+            ("Subject:Subject:To", "X-Subject:To"),
+            ("h=From:", "h=To; h=From:"),
+            ("From:From:Subject", "To:Subject"),
+            ("(PR #21)", "(PR #21) extra"),
+            ("(PR #21)", "(PR #0)"),
+            ("[org/", "[org/path/"),
+            ("project", "..")
         ]
         for (from, replacement) in changes {
             XCTAssertNil(try parse(sample.replacingOccurrences(of: from, with: replacement)).gitHubURL, from)
         }
-        for field in ["From", "List-ID", "Message-ID", "Authentication-Results"] {
-            XCTAssertNil(try parse("\(field): invalid\n" + sample).gitHubURL, field)
+        for field in ["From", "Subject", "DKIM-Signature", "Authentication-Results"] {
+            let duplicate = "\(field): invalid"
+            XCTAssertNil(try parse(duplicate + "\n" + sample).gitHubURL, field)
+            XCTAssertNil(try parse(sample + "\n" + duplicate).gitHubURL, field)
+            XCTAssertNil(try parse(sample + "\n\(field) : invalid").gitHubURL, field)
         }
     }
 

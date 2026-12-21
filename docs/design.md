@@ -45,7 +45,7 @@ MenuBarExtra
   -> new message event
   -> fetch headers and, if enabled, a short text preview
   -> UNUserNotificationCenter notification
-  -> open Gmail Web
+  -> open Gmail Web or select Open in GitHub for a verified pull request or issue
 ```
 
 ## Transport Choice
@@ -109,6 +109,9 @@ Fetch the smallest useful data:
 - subject
 - received date
 - Gmail message/thread identifiers if available
+- `Authentication-Results` and `DKIM-Signature` for the optional GitHub action
+
+Mailbell requests these headers together with `BODY.PEEK`. For mail from `notifications@github.com`, Mailbell checks Gmail's DKIM and DMARC results and requires one GitHub signature that covers the sender and subject. The subject must identify the repository, item type, and number. **Open in GitHub** opens that pull request or issue in the account's browser. Mailbell ignores unsigned comment links. If the headers are ambiguous, only the default Gmail action remains.
 
 Message previews are off by default. For an eligible notification, check the preference and notification permission before requesting the MIME structure. Use a partial `BODY.PEEK` request for at most 4096 encoded bytes of inline text. Prefer plain text and strip HTML locally without loading remote resources. Skip attachments. If the preview is unavailable, keep the subject in the notification body. Never log or persist the preview in Mailbell.
 

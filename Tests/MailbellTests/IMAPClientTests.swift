@@ -149,6 +149,10 @@ final class IMAPClientTests: XCTestCase {
 
         let headers = try await client.fetchHeaders(fromUID: 99)
 
+        XCTAssertEqual(connection.sentLines, [
+            "A0001 UID FETCH 99:* (UID X-GM-THRID INTERNALDATE "
+                + "BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE AUTHENTICATION-RESULTS DKIM-SIGNATURE)])"
+        ])
         XCTAssertEqual(headers.count, 1)
         XCTAssertEqual(headers.first?.uid, 99)
         XCTAssertEqual(headers.first?.gmThreadId, "987654321")

@@ -18,18 +18,19 @@ enum IMAPParser {
         let raw = String(decoding: headerBlock, as: UTF8.self)
         let fields = parseHeaderFields(raw)
         let from = fields["from"]?.last ?? "Unknown sender"
+        let subject = MIMEHeaderDecoder.decode(fields["subject"]?.last ?? "(no subject)")
         let mailbox = #/(?:"[^"<>]*"[ \t]*|[^"<>,;:]*)<([^<>\s@,;"]+@[a-zA-Z0-9.-]+)>/#
 
         let address = from.wholeMatch(of: mailbox).map { String($0.1) }
         return MessageHeader(
             uid: uid,
             from: MIMEHeaderDecoder.decode(from),
-            subject: MIMEHeaderDecoder.decode(fields["subject"]?.last ?? "(no subject)"),
+            subject: subject,
             date: fields["date"]?.last ?? "",
             gmThreadId: thrid,
             receivedAt: parseInternalDate(attributes),
             senderAddress: address,
-            gitHubURL: GitHubNotification.url(fields: fields, sender: address ?? from)
+            gitHubURL: GitHubNotification.url(fields: fields, sender: address ?? from, subject: subject)
         )
     }
 
@@ -119,7 +120,7 @@ enum IMAPParser {
                 currentValue += " " + line.trimmingCharacters(in: .whitespaces)
             } else if let colon = line.firstIndex(of: ":") {
                 commit()
-                currentKey = String(line[line.startIndex ..< colon])
+                currentKey = line[..<colon].trimmingCharacters(in: .whitespaces)
                 currentValue = String(line[line.index(after: colon)...]).trimmingCharacters(in: .whitespaces)
             }
         }

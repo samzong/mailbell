@@ -201,7 +201,7 @@ final class IMAPClient {
     func fetchHeaders(fromUID: Int, onPush: (IdleEvent) -> Void = { _ in }) async throws -> [MessageHeader] {
         try await withInactivityTimeout(commandTimeout) { watchdog in
             let tag = nextTag()
-            let names = "FROM SUBJECT DATE MESSAGE-ID LIST-ID AUTHENTICATION-RESULTS"
+            let names = "FROM SUBJECT DATE AUTHENTICATION-RESULTS DKIM-SIGNATURE"
             let fields = "BODY.PEEK[HEADER.FIELDS (\(names))]"
             try await connection.send("\(tag) UID FETCH \(fromUID):* (UID X-GM-THRID INTERNALDATE \(fields))")
 

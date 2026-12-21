@@ -58,7 +58,7 @@ enum NotificationPostResult {
 @MainActor
 final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     static let shared = NotificationManager(linkAction: NotificationLinkAction(
-        identifier: "mailbell.openGitHub", title: "Open in GitHub", host: "github.com", destination: \.gitHubURL
+        identifier: "mailbell.openGitHubItem", title: "Open in GitHub", host: "github.com", destination: \.gitHubURL
     ))
 
     private let linkAction: NotificationLinkAction?
