@@ -10,11 +10,21 @@ struct MessageHeader: Identifiable, Equatable {
     /// IMAP `INTERNALDATE`: when Gmail received the message.
     var receivedAt: Date?
     var senderAddress: String?
-    var preview: String?
     var gitHub: GitHubNotification?
-    var gitHubURL: URL? { gitHub?.url }
+    var preview: Preview?
+
+    struct Preview: Equatable {
+        let text: String?
+        let gitHubCommentURL: URL?
+    }
+
+    var gitHubURL: URL? { preview?.gitHubCommentURL ?? gitHub?.url }
 
     var id: Int { uid }
+
+    mutating func applyPreview(_ message: MessagePreview) {
+        preview = Preview(text: message.text, gitHubCommentURL: gitHub?.commentURL(in: message.completePlainText))
+    }
 
     func wasReceived(before date: Date?) -> Bool {
         guard let date, let receivedAt else { return false }

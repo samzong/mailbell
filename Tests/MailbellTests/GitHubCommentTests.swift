@@ -1,4 +1,5 @@
 @testable import mailbell
+import UserNotifications
 import XCTest
 
 final class GitHubCommentTests: XCTestCase {
@@ -89,9 +90,24 @@ final class GitHubCommentTests: XCTestCase {
             account: MailAccount(providerID: .gmail, email: "test@example.org"),
             config: OAuthConfig(clientID: "test", clientSecret: nil), userDefaults: defaults,
             canSubmitNotification: { true },
-            notifier: { message, _ in
-                XCTAssertEqual(message.gitHubURL?.absoluteString, "https://github.com/org/project/\(expected)")
-                XCTAssertEqual(message.preview, enabled ? "Looks good" : nil)
+            notifier: { @MainActor message, account in
+                guard let settings = UserDefaults(suiteName: suite) else { return .muted }
+                let manager = NotificationManager.shared
+                let action = "mailbell.openGitHubItem"
+                @MainActor func request() -> UNNotificationContent {
+                    manager.request(for: message, account: account, accounts: [], preferences: settings).content
+                }
+                let content = request()
+                XCTAssertEqual(content.body, enabled ? "Looks good" : message.subject)
+                let link = manager.destination(for: action, in: content)
+                XCTAssertEqual(link?.absoluteString, "https://github.com/org/project/\(expected)")
+
+                settings.set(false, forKey: MessagePreview.preferenceKey)
+                let hidden = request()
+                XCTAssertEqual(hidden.body, message.subject)
+                let page = expected.prefix { $0 != "#" }
+                let hiddenLink = manager.destination(for: action, in: hidden)
+                XCTAssertEqual(hiddenLink?.absoluteString, "https://github.com/org/project/\(page)")
                 return .posted
             }
         )

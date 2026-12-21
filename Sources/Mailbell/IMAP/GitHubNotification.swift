@@ -1,7 +1,7 @@
 import Foundation
 
 struct GitHubNotification: Equatable {
-    private(set) var url: URL
+    let url: URL
     private let acceptsComments: Bool
 
     init?(fields: [String: [String]], sender: String, subject: String) {
@@ -29,8 +29,8 @@ struct GitHubNotification: Equatable {
             && fields["content-type"]?.first?.lowercased().hasPrefix("multipart/alternative;") == true
     }
 
-    mutating func selectComment(in text: String?) {
-        guard acceptsComments, let text else { return }
+    func commentURL(in text: String?) -> URL? {
+        guard acceptsComments, let text else { return nil }
         var lines = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
         while lines.last == "" { lines.removeLast() }
         let footer = Array(lines.suffix(6))
@@ -38,12 +38,12 @@ struct GitHubNotification: Equatable {
         guard footer.count == 6, footer[0].trimmingCharacters(in: .whitespaces) == "--",
               footer[1].hasPrefix(prefix), footer[2].lowercased().contains("unsubscribe"),
               footer[3].hasPrefix("You are receiving this because "), footer[4].isEmpty,
-              let fragment = fragment(for: footer[5]) else { return }
+              let fragment = fragment(for: footer[5]) else { return nil }
 
         let link = footer[1].dropFirst(prefix.count).split(separator: "#", omittingEmptySubsequences: false)
         guard link.count == 2, link[1] == fragment,
-              link[0] == url.absoluteString || link[0].hasPrefix(url.absoluteString + "?") else { return }
-        if let target = URL(string: "\(url.absoluteString)#\(fragment)") { url = target }
+              link[0] == url.absoluteString || link[0].hasPrefix(url.absoluteString + "?") else { return nil }
+        return URL(string: "\(url.absoluteString)#\(fragment)")
     }
 
     private func fragment(for messageID: Substring) -> String? {

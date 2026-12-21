@@ -136,10 +136,12 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     func request(
         for header: MessageHeader, account: MailAccount, accounts: [MailAccount], preferences: UserDefaults = .standard
     ) -> UNNotificationRequest {
+        var header = header
+        if !preferences.bool(forKey: MessagePreview.preferenceKey) { header.preview = nil }
         let content = UNMutableNotificationContent()
         content.title = NotificationText.title(for: header, account: account, accounts: accounts)
         let subject = NotificationText.singleLine(header.subject)
-        if let preview = header.preview, preferences.bool(forKey: MessagePreview.preferenceKey) {
+        if let preview = header.preview?.text {
             content.subtitle = subject
             content.body = preview
         } else {
