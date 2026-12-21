@@ -21,9 +21,9 @@ final class IMAPParserTests: XCTestCase {
             + "Date: Tue, 02 Jun 2026 12:00:00 +0000\r\n\r\n"
         let fields = IMAPParser.parseHeaderFields(raw)
 
-        XCTAssertEqual(fields["from"], "Sender <sender@example.com>")
-        XCTAssertEqual(fields["subject"], "Hello World")
-        XCTAssertEqual(fields["date"], "Tue, 02 Jun 2026 12:00:00 +0000")
+        XCTAssertEqual(fields["from"], ["Sender <sender@example.com>"])
+        XCTAssertEqual(fields["subject"], ["Hello World"])
+        XCTAssertEqual(fields["date"], ["Tue, 02 Jun 2026 12:00:00 +0000"])
     }
 
     func testParsesFetchHeader() {

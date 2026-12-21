@@ -17,17 +17,19 @@ enum IMAPParser {
         // swiftlint:disable:next optional_data_string_conversion
         let raw = String(decoding: headerBlock, as: UTF8.self)
         let fields = parseHeaderFields(raw)
-        let from = fields["from"] ?? "Unknown sender"
+        let from = fields["from"]?.last ?? "Unknown sender"
         let mailbox = #/(?:"[^"<>]*"[ \t]*|[^"<>,;:]*)<([^<>\s@,;"]+@[a-zA-Z0-9.-]+)>/#
 
+        let address = from.wholeMatch(of: mailbox).map { String($0.1) }
         return MessageHeader(
             uid: uid,
             from: MIMEHeaderDecoder.decode(from),
-            subject: MIMEHeaderDecoder.decode(fields["subject"] ?? "(no subject)"),
-            date: fields["date"] ?? "",
+            subject: MIMEHeaderDecoder.decode(fields["subject"]?.last ?? "(no subject)"),
+            date: fields["date"]?.last ?? "",
             gmThreadId: thrid,
             receivedAt: parseInternalDate(attributes),
-            senderAddress: from.wholeMatch(of: mailbox).map { String($0.1) }
+            senderAddress: address,
+            gitHubURL: GitHubNotification.url(fields: fields, sender: address ?? from)
         )
     }
 
@@ -98,14 +100,14 @@ enum IMAPParser {
         return Int(line[open.upperBound ..< close.lowerBound])
     }
 
-    static func parseHeaderFields(_ raw: String) -> [String: String] {
-        var fields: [String: String] = [:]
+    static func parseHeaderFields(_ raw: String) -> [String: [String]] {
+        var fields: [String: [String]] = [:]
         var currentKey: String?
         var currentValue = ""
 
         func commit() {
             if let key = currentKey {
-                fields[key.lowercased()] = currentValue.trimmingCharacters(in: .whitespaces)
+                fields[key.lowercased(), default: []].append(currentValue.trimmingCharacters(in: .whitespaces))
             }
         }
 

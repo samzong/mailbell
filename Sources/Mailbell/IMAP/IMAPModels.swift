@@ -11,6 +11,7 @@ struct MessageHeader: Identifiable, Equatable {
     var receivedAt: Date?
     var senderAddress: String?
     var preview: String?
+    var gitHubURL: URL?
 
     var id: Int { uid }
 
