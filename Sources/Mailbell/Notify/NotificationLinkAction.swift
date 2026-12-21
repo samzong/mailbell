@@ -1,11 +1,11 @@
 import Foundation
 import UserNotifications
 
-struct NotificationLinkAction: Sendable {
+struct NotificationLinkAction {
     let identifier: String
     let title: String
     let host: String
-    let destination: @Sendable (MessageHeader) -> URL?
+    let destination: (MessageHeader) -> URL?
 
     var category: UNNotificationCategory {
         let action = UNNotificationAction(

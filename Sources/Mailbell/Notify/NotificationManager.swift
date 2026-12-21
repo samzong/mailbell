@@ -79,9 +79,7 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
         super.init()
         if let notificationCenter {
             notificationCenter.delegate = self
-            if let linkAction {
-                notificationCenter.setNotificationCategories([linkAction.category])
-            }
+            notificationCenter.setNotificationCategories(linkAction.map { [$0.category] } ?? [])
         }
     }
 
@@ -188,13 +186,12 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
         _: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse
     ) async {
-        let content = response.notification.request.content
-        guard let url = destination(for: response.actionIdentifier, in: content) else { return }
-        let accountID = (content.userInfo[notificationAccountIDKey] as? String).flatMap(UUID.init(uuidString:))
-        await openLink(accountID: accountID, url: url)
+        await open(action: response.actionIdentifier, content: response.notification.request.content)
     }
 
-    private func openLink(accountID: UUID?, url: URL) async {
+    func open(action: String, content: UNNotificationContent) async {
+        guard let url = destination(for: action, in: content) else { return }
+        let accountID = (content.userInfo[notificationAccountIDKey] as? String).flatMap(UUID.init(uuidString:))
         if let openLinkHandler {
             await openLinkHandler(accountID, url)
         } else {
@@ -202,7 +199,7 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
-    nonisolated func destination(for action: String, in content: UNNotificationContent) -> URL? {
+    func destination(for action: String, in content: UNNotificationContent) -> URL? {
         if action == UNNotificationDefaultActionIdentifier {
             guard let value = content.userInfo[notificationWebmailURLKey] as? String,
                   value.hasPrefix(GmailProvider().webmailURL.absoluteString) else { return nil }
