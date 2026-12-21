@@ -25,10 +25,15 @@ enum GitHubNotification {
     private static func authenticated(_ results: String) -> Bool {
         let clauses = results.split(separator: ";", omittingEmptySubsequences: false)
             .map { $0.trimmingCharacters(in: .whitespaces) }
-        guard clauses.count >= 3, clauses[0] == "mx.google.com",
-              clauses[1].wholeMatch(of: #/dkim=pass header\.i=@github\.com(?: [^();]+)?/#) != nil else { return false }
-        let dmarc = #/dmarc=pass (?:\([^();]*\) )?header\.from=github\.com/#
-        return clauses.last?.wholeMatch(of: dmarc) != nil
+        let completeClause = #/(?:[^()"\\]|\([^()"\\]*\)|"[^"\\]*")+/#
+        guard clauses.first == "mx.google.com",
+              clauses.dropFirst().allSatisfy({ $0.wholeMatch(of: completeClause) != nil }) else { return false }
+
+        let dkim = clauses.filter { $0.hasPrefix("dkim=") }
+        let dmarc = clauses.filter { $0.hasPrefix("dmarc=") }
+        guard dkim.count == 1, dmarc.count == 1 else { return false }
+        return dkim[0].wholeMatch(of: #/dkim=pass header\.i=@github\.com(?: [^();]+)?/#) != nil
+            && dmarc[0].wholeMatch(of: #/dmarc=pass (?:\([^();]*\) )?header\.from=github\.com/#) != nil
     }
 
     private static func suffix(for detail: Substring, isPull: Bool) -> String {

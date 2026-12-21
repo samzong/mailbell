@@ -28,6 +28,14 @@ final class GitHubNotificationTests: XCTestCase {
         )
     }
 
+    func testAuthenticationDoesNotDependOnMethodOrder() throws {
+        let reordered = sample.replacingOccurrences(
+            of: "mx.google.com;", with: "mx.google.com; spf=pass (sender domain) smtp.mailfrom=github.com;"
+        ) + "; dara=pass header.i=@example.org"
+        XCTAssertEqual(try parse(reordered).gitHubURL?.fragment, "issuecomment-42")
+        XCTAssertNil(try parse(reordered + "; dmarc=fail header.from=github.com").gitHubURL)
+    }
+
     func testUntrustedOrAmbiguousHeadersKeepTheMailWithoutALink() throws {
         let changes = [
             ("notifications@", "other@"),
@@ -35,6 +43,7 @@ final class GitHubNotificationTests: XCTestCase {
             ("header.i=@github.com", "header.i=@github.com.invalid"),
             ("header.i=@github.com", "header.i=@example.org; dkim=fail header.i=@github.com"),
             ("dkim=pass", "dkim=fail (dkim=pass header.i=@github.com)"),
+            ("dkim=pass header.i=@github.com", "spf=pass (note; dkim=pass header.i=@github.com; ignored)"),
             ("dmarc=pass", "dmarc=fail"),
             ("header.from=github.com", "header.from=example.org"),
             ("project.org.github.com", "other.org.github.com"),
