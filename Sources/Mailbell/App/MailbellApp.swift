@@ -11,7 +11,7 @@ struct MailbellApp: App {
             MenuContent(appState: appState)
         } label: {
             HStack(spacing: 4) {
-                Image(systemName: appState.status.systemImage)
+                Image(nsImage: MenuBarIcon.image(for: appState.status))
                 if let badgeText = appState.menuBarBadgeText {
                     Text(badgeText)
                         .monospacedDigit()

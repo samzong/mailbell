@@ -67,7 +67,7 @@ check: ## Run build, lint, and tests
 
 .PHONY: icons dmg install uninstall refresh-icons
 
-icons: ## Regenerate AppIcon PNGs and AppIcon.icns from Resources/logo.png
+icons: ## Regenerate AppIcon PNGs and AppIcon.icns from Resources/logo.png and logo-small.png
 	@chmod +x Scripts/generate_app_icon.sh
 	Scripts/generate_app_icon.sh
 
