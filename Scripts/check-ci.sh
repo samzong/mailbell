@@ -2,7 +2,7 @@
 set -euo pipefail
 
 tools=$(mktemp -d)
-trap 'rm -r "$tools"' EXIT
+trap 'rm -rf "$tools"' EXIT
 
 install_tool() {
   local asset=$1 checksum=$2 binary=$3
