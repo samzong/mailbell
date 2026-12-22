@@ -124,6 +124,7 @@ install: icons ## Install an ad-hoc signed app bundle to /Applications
 	@set -eu; \
 	stage=$$(mktemp -d "$$(dirname "$(APP_BUNDLE)")/.mailbell-install.XXXXXX"); \
 	trap 'rm -rf "$$stage"' EXIT; \
+	trap 'exit 1' HUP INT TERM; \
 	app="$$stage/$(APP_NAME).app"; \
 	mkdir -p "$$app/Contents/MacOS" "$$app/Contents/Resources"; \
 	cp "$(INFO_PLIST)" "$$app/Contents/Info.plist"; \
