@@ -39,7 +39,7 @@ Google processes this data under [Google's Privacy Policy](https://policies.goog
 
 ## Notifications
 
-macOS delivers notifications through **User Notifications** on your device. Your system settings control whether the sender, subject, and optional preview appear on the Lock Screen. Mailbell does not send notification payloads to a third-party push provider.
+macOS delivers notifications through **User Notifications** on your device. Your system settings control whether the sender, subject, and optional preview appear on the Lock Screen. Mailbell does not send notification payloads to a third-party push provider. When a new message holds one clear one-time code, the notification carries that code for the **Copy Code** button. With previews on, the code can come from fetched text that the notification does not show. Mailbell writes the code to the clipboard only when you click the button, marks it so clipboard managers can skip it, and keeps it off Universal Clipboard.
 
 ## Third parties
 
