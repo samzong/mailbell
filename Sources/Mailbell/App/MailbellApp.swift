@@ -34,9 +34,7 @@ struct MenuContent: View {
     @ObservedObject var appState: AppState
 
     var body: some View {
-        let menuAccounts = appState.accounts.sorted {
-            $0.account.email.localizedCaseInsensitiveCompare($1.account.email) == .orderedAscending
-        }
+        let menuAccounts = appState.accounts.inMenuOrder
         Text(Self.accountSummary(for: menuAccounts, status: appState.status))
         if appState.muteNotifications {
             Text("Notifications muted")
@@ -56,6 +54,7 @@ struct MenuContent: View {
                         .labelStyle(.titleAndIcon)
                 }
             }
+            OpenInboxesCommands(appState: appState)
 
             Divider()
 
