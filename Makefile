@@ -3,6 +3,12 @@ SWIFTLINT   ?= swiftlint
 SWIFTFORMAT ?= swiftformat
 CODESIGN    ?= codesign
 
+ifeq ($(shell xcode-select -p 2>/dev/null),/Library/Developer/CommandLineTools)
+ifneq ($(wildcard /Applications/Xcode.app/Contents/Developer/usr/bin/actool),)
+export DEVELOPER_DIR ?= /Applications/Xcode.app/Contents/Developer
+endif
+endif
+
 PRODUCT    := mailbell
 APP_NAME   := Mailbell
 BUNDLE_ID  := com.samzong.mailbell
@@ -115,15 +121,23 @@ dmg: icons ## Build an ad-hoc signed DMG
 
 install: icons ## Install an ad-hoc signed app bundle to /Applications
 	$(SWIFT) build -c release --arch $(ARCH) --product $(PRODUCT)
-	rm -rf $(APP_BUNDLE)
-	mkdir -p $(APP_BUNDLE)/Contents/MacOS
-	mkdir -p $(APP_BUNDLE)/Contents/Resources
-	cp $$($(SWIFT) build -c release --arch $(ARCH) --product $(PRODUCT) --show-bin-path)/$(PRODUCT) $(APP_BUNDLE)/Contents/MacOS/$(APP_NAME)
-	cp $(INFO_PLIST) $(APP_BUNDLE)/Contents/Info.plist
-	Scripts/inject_oauth_config.sh $(APP_BUNDLE)/Contents/Info.plist
-	$(call compile-app-resources,$(APP_BUNDLE))
-	Scripts/codesign_app.sh $(APP_BUNDLE)
-	-/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f $(APP_BUNDLE) >/dev/null 2>&1
+	@set -eu; \
+	stage=$$(mktemp -d "$$(dirname "$(APP_BUNDLE)")/.mailbell-install.XXXXXX"); \
+	trap 'rm -rf "$$stage"' EXIT; \
+	app="$$stage/$(APP_NAME).app"; \
+	mkdir -p "$$app/Contents/MacOS" "$$app/Contents/Resources"; \
+	cp "$(INFO_PLIST)" "$$app/Contents/Info.plist"; \
+	Scripts/inject_oauth_config.sh "$$app/Contents/Info.plist"; \
+	bin=$$($(SWIFT) build -c release --arch $(ARCH) --product $(PRODUCT) --show-bin-path); \
+	cp "$$bin/$(PRODUCT)" "$$app/Contents/MacOS/$(APP_NAME)"; \
+	$(call compile-app-resources,"$$app"); \
+	if [ ! -s "$$app/Contents/Resources/AppIcon.icns" ] || [ ! -s "$$app/Contents/Resources/Assets.car" ]; then \
+		echo "error: actool did not generate the app icon and asset catalog" >&2; \
+		exit 1; \
+	fi; \
+	Scripts/codesign_app.sh "$$app"; \
+	$(SWIFT) Scripts/InstallApp.swift "$$app" "$(APP_BUNDLE)"
+	-/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$(APP_BUNDLE)" >/dev/null 2>&1
 	@printf "Installed to %s\n" "$(APP_BUNDLE)"
 
 uninstall: ## Remove the installed app bundle

@@ -13,10 +13,10 @@ See [docs/design.md](docs/design.md) for the full design.
 ## Requirements
 
 - macOS 13 (Ventura) or newer. The DMG targets Apple silicon.
-- For source builds, select a full Xcode installation with Swift 6. The standalone Command Line Tools can lack SwiftUI macros.
+- For source builds, install Xcode with Swift 6. The standalone Command Line Tools can lack SwiftUI macros.
 - For `make check`, install SwiftLint and SwiftFormat with `brew install swiftlint swiftformat`.
 
-If `xcode-select -p` points to the standalone tools, select Xcode for this shell with `export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`.
+If `xcode-select -p` points to the standalone tools, Make uses `/Applications/Xcode.app` when available. To select another Xcode installation, set `DEVELOPER_DIR` to its `Contents/Developer` directory.
 Local builds use ad-hoc signing. macOS can block a downloaded build.
 
 ## Google sign-in
