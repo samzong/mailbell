@@ -10,9 +10,11 @@ extension AccountSupervisor {
     /// Opens each inbox in turn. A failed open is recorded on its account and
     /// does not stop the rest. An account disabled meanwhile is skipped.
     func openInboxes(accountIDs: [UUID]) async {
-        for accountID in accountIDs where accounts.contains(where: { $0.id == accountID && $0.isEnabled }) {
+        for (index, accountID) in accountIDs.enumerated() where isEnabledAccount(accountID) {
             guard !Task.isCancelled else { return }
-            await openGmail(accountID: accountID, inBatch: true)
+            // Waiting for Chrome only protects the next open, so the last one does not wait.
+            let hasNext = accountIDs[(index + 1)...].contains(where: isEnabledAccount)
+            await openGmail(accountID: accountID, inBatch: hasNext)
         }
     }
 
@@ -23,6 +25,12 @@ extension AccountSupervisor {
 
     private func applyWebmailOpen(url: URL, account: MailAccount?, accountID: UUID?, inBatch: Bool = false) async {
         let outcome = await webmailOpener(url, account, inBatch)
+        // The browser setting may change during the open. The result then
+        // describes a browser that is no longer chosen, so it is dropped.
+        if let account {
+            guard let current = accounts.first(where: { $0.id == account.id }),
+                  current.webmailOpenPreference == account.webmailOpenPreference else { return }
+        }
         if let accountID {
             switch outcome {
             case .opened:
@@ -32,5 +40,9 @@ extension AccountSupervisor {
             }
             publish()
         }
+    }
+
+    private func isEnabledAccount(_ accountID: UUID) -> Bool {
+        accounts.contains { $0.id == accountID && $0.isEnabled }
     }
 }

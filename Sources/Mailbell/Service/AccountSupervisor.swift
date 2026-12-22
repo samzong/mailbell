@@ -29,7 +29,7 @@ final class AccountSupervisor {
         }
     }
 
-    /// The last argument is true inside a batch of opens.
+    /// The last argument is true when another open of the same batch follows.
     typealias WebmailOpen = @MainActor (URL, MailAccount?, _ inBatch: Bool) async -> WebmailOpenOutcome
 
     weak var delegate: AccountSupervisorDelegate?

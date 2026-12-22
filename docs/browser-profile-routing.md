@@ -191,7 +191,7 @@ Google Chrome.app/Contents/MacOS/Google Chrome
 
 and launched with `Process`.
 
-Inside `Open All Inboxes` (and the counted variant), when Chrome was not running at all, the opener then waits, for up to 10 seconds, until Chrome has finished launching. In tests with Chrome quit before each run, a profile launch followed by a LaunchServices open (an account set to Chrome without a profile, or to the system default when that is Chrome) lost the second URL every time, while Mailbell reported success; with the wait, both loaded. A Chrome that is already starting gets no second wait, and a wait that times out leaves a warning on that account. A single open, such as an account row or a notification click, does not wait.
+Inside `Open All Inboxes` (and the counted variant), when Chrome was not running at all and another inbox follows, the opener then waits, for up to 10 seconds, until Chrome has finished launching. In tests with Chrome quit before each run, a profile launch followed by a LaunchServices open (an account set to Chrome without a profile, or to the system default when that is Chrome) lost the second URL every time, while Mailbell reported success; with the wait, both loaded. A Chrome that is already starting gets no second wait, and a wait that times out leaves a warning on that account. The last inbox of a batch and a single open, such as an account row or a notification click, do not wait. When the account's browser setting changes during an open, the result of that open is not shown.
 
 Known limit: Chrome opens a LaunchServices URL in its last active profile. In a batch, an account set to Chrome without a profile that follows a profile launch may open in that profile.
 

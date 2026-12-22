@@ -144,7 +144,53 @@ final class OpenInboxesTests: XCTestCase {
         await supervisor.openGmail(accountID: accounts[0].id)
         await supervisor.openWebmail(accountID: accounts[0].id, url: GmailProvider().webmailURL(for: accounts[0]))
 
-        XCTAssertEqual(batchFlags, [true, true, false, false])
+        XCTAssertEqual(batchFlags, [true, false, false, false])
+    }
+
+    func testLastEnabledInboxDoesNotWaitForChrome() async {
+        let accounts = [
+            MailAccount(providerID: .gmail, email: "a@example.com"),
+            MailAccount(providerID: .gmail, email: "b@example.com"),
+            MailAccount(providerID: .gmail, email: "c@example.com", isEnabled: false)
+        ]
+        var batchFlags: [Bool] = []
+        let supervisor = makeSupervisor(accounts: accounts) { _, _, inBatch in
+            batchFlags.append(inBatch)
+            return .opened
+        }
+
+        await supervisor.openInboxes(accountIDs: accounts.map(\.id))
+        await supervisor.openInboxes(accountIDs: [accounts[0].id])
+
+        XCTAssertEqual(batchFlags, [true, false, false])
+    }
+
+    func testResultIsIgnoredWhenBrowserChangesDuringOpen() async {
+        let account = MailAccount(providerID: .gmail, email: "a@example.com")
+        weak var created: AccountSupervisor?
+        let supervisor = makeSupervisor(accounts: [account]) { _, _, _ in
+            created?.updateWebmailPreference(
+                accountID: account.id,
+                preference: WebmailOpenPreference(browser: .systemDefault, chromeProfileDirectory: nil)
+            )
+            return .openedWithFallback(message: "Chrome did not finish starting.")
+        }
+        created = supervisor
+
+        await supervisor.openGmail(accountID: account.id)
+
+        XCTAssertNil(supervisor.accountStates.first?.webmailOpenError)
+    }
+
+    func testResultIsKeptWhenBrowserIsUnchanged() async {
+        let account = MailAccount(providerID: .gmail, email: "a@example.com")
+        let supervisor = makeSupervisor(accounts: [account]) { _, _, _ in
+            .openedWithFallback(message: "Chrome did not finish starting.")
+        }
+
+        await supervisor.openGmail(accountID: account.id)
+
+        XCTAssertEqual(supervisor.accountStates.first?.webmailOpenError, "Chrome did not finish starting.")
     }
 
     func testAccountDisabledWhileOpeningIsSkipped() async {
