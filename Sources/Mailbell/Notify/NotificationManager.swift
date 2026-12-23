@@ -116,9 +116,9 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
         preferences: UserDefaults = .standard
     ) async -> NotificationPostResult {
         guard isBundled else {
-            let url = Self.webmailURL(for: header, account: account)
-            let message = "[notify] \(account.email) \(header.from) - \(header.subject) (\(url.absoluteString))"
-            Log.info(message)
+            // The log is public, so it names the message without its address, sender, subject or link.
+            let accountID = account.id.uuidString
+            Log.info("[notify] New message UID \(header.uid) for account \(accountID); run the packaged app to see it.")
             return .unavailable("Notifications unavailable outside app bundle.")
         }
 
