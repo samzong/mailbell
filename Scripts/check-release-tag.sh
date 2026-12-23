@@ -49,7 +49,7 @@ if [[ "$shallow" == true ]]; then
   exit 1
 fi
 
-tags=$(git tag --list 'v*')
+tags=$(git tag --list --sort=refname 'v*')
 unexpected=""
 for previous in $tags; do
   if [[ "$previous" != "$tag" && ! "$previous" =~ $pattern ]]; then
