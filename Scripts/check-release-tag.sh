@@ -49,10 +49,21 @@ if [[ "$shallow" == true ]]; then
   exit 1
 fi
 
-found_previous=false
-tags=$(git tag --list 'v[0-9]*')
+tags=$(git tag --list --sort=refname 'v*')
+unexpected=""
 for previous in $tags; do
-  [[ "$previous" != "$tag" && "$previous" =~ $pattern ]] || continue
+  if [[ "$previous" != "$tag" && ! "$previous" =~ $pattern ]]; then
+    unexpected="$unexpected $previous"
+  fi
+done
+if [[ -n "$unexpected" ]]; then
+  echo "Unexpected release tags:$unexpected. Rename or delete them so versions can be compared." >&2
+  exit 1
+fi
+
+found_previous=false
+for previous in $tags; do
+  [[ "$previous" != "$tag" ]] || continue
   found_previous=true
   if ! newer_version "$version" "${previous#v}"; then
     echo "The release version must exceed $previous." >&2

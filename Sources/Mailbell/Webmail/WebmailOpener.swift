@@ -122,7 +122,7 @@ enum WebmailOpener {
     ) async -> WebmailOpenOutcome {
         await withCheckedContinuation { continuation in
             let configuration = NSWorkspace.OpenConfiguration()
-            workspace.open([url], withApplicationAt: appURL, configuration: configuration) { _, error in
+            workspace.open([url], withApplicationAt: appURL, configuration: configuration) { @Sendable _, error in
                 Task { @MainActor in
                     let outcome: WebmailOpenOutcome
                     if error == nil {
