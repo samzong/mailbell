@@ -89,6 +89,7 @@ For behavior touching notifications, login items, app bundle metadata, or launch
 | DMG integrity | `make dmg`, then `hdiutil verify <dmg>` | validate and release |
 | Workflows and shell scripts | `actionlint` and `shellcheck Scripts/*.sh` | validate and release |
 | Release policy examples | `Scripts/test-release-tag.sh` | validate and release |
+| Install, upgrade and uninstall in a temporary folder | `Scripts/test-install.sh` | validate and release |
 | Release version and build number | `Scripts/check-release-tag.sh <tag>` with all tags | release only |
 | Website build | `idoc --dir=website` with the workflow configuration | idoc / build |
 

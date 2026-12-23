@@ -2,6 +2,7 @@ SWIFT       ?= swift
 SWIFTLINT   ?= swiftlint
 SWIFTFORMAT ?= swiftformat
 CODESIGN    ?= codesign
+LSREGISTER  ?= /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 
 ifeq ($(shell xcode-select -p 2>/dev/null),/Library/Developer/CommandLineTools)
 ifneq ($(wildcard /Applications/Xcode.app/Contents/Developer/usr/bin/actool),)
@@ -70,7 +71,7 @@ check: build format-check lint test ## Build, check formatting, lint, and run te
 
 # -- Packaging ----------------------------------------------------------------
 
-.PHONY: icons dmg dmg-layout install uninstall refresh-icons
+.PHONY: icons dmg dmg-layout install uninstall refresh-icons remove-install-staging
 
 icons: ## Regenerate AppIcon PNGs and AppIcon.icns from Resources/logo.png and logo-small.png
 	@chmod +x Scripts/generate_app_icon.sh
@@ -87,9 +88,9 @@ endef
 
 refresh-icons: install ## Reinstall and flush macOS icon caches for Mailbell
 	rm -rf $(HOME)/Library/Caches/com.apple.iconservices.store
-	-/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -kill -r -domain local -domain system -domain user >/dev/null 2>&1
-	-/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f $(APP_BUNDLE) >/dev/null 2>&1
-	touch $(APP_BUNDLE)
+	-$(LSREGISTER) -kill -r -domain local -domain system -domain user >/dev/null 2>&1
+	-$(LSREGISTER) -f "$(APP_BUNDLE)" >/dev/null 2>&1
+	touch "$(APP_BUNDLE)"
 	-killall Finder >/dev/null 2>&1
 	@printf "Icon cache refreshed for %s\n" "$(APP_BUNDLE)"
 
@@ -119,10 +120,24 @@ dmg: icons ## Build an ad-hoc signed DMG
 	rm -rf $(DMG_DIR)
 	@printf "DMG created: %s\n" "$(DMG_PATH)"
 
-install: icons ## Install an ad-hoc signed app bundle to /Applications
+# A staging folder carries the ID of the install process that owns it. It is kept while a
+# process with that ID is running, and removed otherwise.
+remove-install-staging:
+	@set -eu; \
+	for old in "$$(dirname "$(APP_BUNDLE)")"/.mailbell-install.*; do \
+		pid=$${old##*/.mailbell-install.}; \
+		pid=$${pid%%.*}; \
+		case "$$pid" in \
+			''|*[!0-9]*) ;; \
+			*) if kill -0 "$$pid" 2>/dev/null; then continue; fi ;; \
+		esac; \
+		rm -rf "$$old"; \
+	done
+
+install: remove-install-staging icons ## Install an ad-hoc signed app bundle to /Applications
 	$(SWIFT) build -c release --arch $(ARCH) --product $(PRODUCT)
 	@set -eu; \
-	stage=$$(mktemp -d "$$(dirname "$(APP_BUNDLE)")/.mailbell-install.XXXXXX"); \
+	stage=$$(mktemp -d "$$(dirname "$(APP_BUNDLE)")/.mailbell-install.$$$$.XXXXXX"); \
 	trap 'rm -rf "$$stage"' EXIT; \
 	trap 'exit 1' HUP INT TERM; \
 	app="$$stage/$(APP_NAME).app"; \
@@ -138,11 +153,12 @@ install: icons ## Install an ad-hoc signed app bundle to /Applications
 	fi; \
 	Scripts/codesign_app.sh "$$app"; \
 	$(SWIFT) Scripts/InstallApp.swift "$$app" "$(APP_BUNDLE)"
-	-/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$(APP_BUNDLE)" >/dev/null 2>&1
+	-$(LSREGISTER) -f "$(APP_BUNDLE)" >/dev/null 2>&1
 	@printf "Installed to %s\n" "$(APP_BUNDLE)"
 
 uninstall: ## Remove the installed app bundle
-	rm -rf $(APP_BUNDLE)
+	rm -rf "$(APP_BUNDLE)"
+	@$(MAKE) --no-print-directory remove-install-staging
 	@printf "Removed %s\n" "$(APP_BUNDLE)"
 
 # -- Maintenance --------------------------------------------------------------
