@@ -71,7 +71,7 @@ check: build format-check lint test ## Build, check formatting, lint, and run te
 
 # -- Packaging ----------------------------------------------------------------
 
-.PHONY: icons dmg dmg-layout install uninstall refresh-icons remove-install-staging
+.PHONY: icons dmg dmg-layout install uninstall refresh-icons
 
 icons: ## Regenerate AppIcon PNGs and AppIcon.icns from Resources/logo.png and logo-small.png
 	@chmod +x Scripts/generate_app_icon.sh
@@ -87,7 +87,7 @@ define compile-app-resources
 endef
 
 refresh-icons: install ## Reinstall and flush macOS icon caches for Mailbell
-	rm -rf $(HOME)/Library/Caches/com.apple.iconservices.store
+	rm -rf "$(HOME)/Library/Caches/com.apple.iconservices.store"
 	-$(LSREGISTER) -kill -r -domain local -domain system -domain user >/dev/null 2>&1
 	-$(LSREGISTER) -f "$(APP_BUNDLE)" >/dev/null 2>&1
 	touch "$(APP_BUNDLE)"
@@ -120,24 +120,10 @@ dmg: icons ## Build an ad-hoc signed DMG
 	rm -rf $(DMG_DIR)
 	@printf "DMG created: %s\n" "$(DMG_PATH)"
 
-# A staging folder carries the ID of the install process that owns it. It is kept while a
-# process with that ID is running, and removed otherwise.
-remove-install-staging:
-	@set -eu; \
-	for old in "$$(dirname "$(APP_BUNDLE)")"/.mailbell-install.*; do \
-		pid=$${old##*/.mailbell-install.}; \
-		pid=$${pid%%.*}; \
-		case "$$pid" in \
-			''|*[!0-9]*) ;; \
-			*) if kill -0 "$$pid" 2>/dev/null; then continue; fi ;; \
-		esac; \
-		rm -rf "$$old"; \
-	done
-
-install: remove-install-staging icons ## Install an ad-hoc signed app bundle to /Applications
+install: icons ## Install an ad-hoc signed app bundle to /Applications
 	$(SWIFT) build -c release --arch $(ARCH) --product $(PRODUCT)
 	@set -eu; \
-	stage=$$(mktemp -d "$$(dirname "$(APP_BUNDLE)")/.mailbell-install.$$$$.XXXXXX"); \
+	stage=$$(mktemp -d); \
 	trap 'rm -rf "$$stage"' EXIT; \
 	trap 'exit 1' HUP INT TERM; \
 	app="$$stage/$(APP_NAME).app"; \
@@ -158,7 +144,6 @@ install: remove-install-staging icons ## Install an ad-hoc signed app bundle to 
 
 uninstall: ## Remove the installed app bundle
 	rm -rf "$(APP_BUNDLE)"
-	@$(MAKE) --no-print-directory remove-install-staging
 	@printf "Removed %s\n" "$(APP_BUNDLE)"
 
 # -- Maintenance --------------------------------------------------------------
