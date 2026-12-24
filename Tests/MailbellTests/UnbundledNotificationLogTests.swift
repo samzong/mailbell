@@ -18,7 +18,7 @@ final class UnbundledNotificationLogTests: XCTestCase {
         let url = NotificationManager.webmailURL(for: header, account: account)
         XCTAssertTrue(url.absoluteString.contains("11bdfc5cae0c8191"), "The probe should produce a conversation link")
 
-        let result = await NotificationManager().notify(header, account: account)
+        let result = await NotificationManager().notify(.message(header), account: account)
 
         guard case .unavailable = result else { return XCTFail("Expected the unbundled path, got \(result)") }
         // The in-process store ignores a start position, so the test selects its own

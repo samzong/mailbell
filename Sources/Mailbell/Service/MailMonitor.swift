@@ -2,7 +2,7 @@ import Foundation
 
 protocol MailMonitorDelegate: AnyObject {
     func monitor(_ accountID: UUID, didChangeStatus status: MonitorStatus, error: String?)
-    func monitor(_ accountID: UUID, didNotify header: MessageHeader, result: NotificationPostResult)
+    @MainActor func monitor(_ accountID: UUID, notificationResult: NotificationPostResult)
     func monitor(_ accountID: UUID, didUpdateInboxCount count: Int?, mode: MenuBarBadgeMode)
 }
 
@@ -16,7 +16,7 @@ final class MailMonitor: @unchecked Sendable {
     typealias ClientFactory = @Sendable () -> IMAPClient
     typealias IdleTimeoutProvider = @Sendable () -> TimeInterval
     typealias BackoffDelayProvider = @Sendable (TimeInterval) -> TimeInterval
-    typealias Notifier = @Sendable (MessageHeader, MailAccount) async -> NotificationPostResult
+    typealias Notifier = @Sendable (MailNotification, MailAccount, @Sendable () -> Bool) async -> NotificationPostResult
 
     weak var delegate: MailMonitorDelegate?
 
@@ -36,7 +36,7 @@ final class MailMonitor: @unchecked Sendable {
     let idleTimeoutProvider: IdleTimeoutProvider
     private let backoffDelayProvider: BackoffDelayProvider
     private let canSubmitNotification: @Sendable () async -> Bool
-    private let notifier: Notifier
+    let notifier: Notifier
     let runState = MonitorRunState()
 
     init(
@@ -58,8 +58,8 @@ final class MailMonitor: @unchecked Sendable {
         canSubmitNotification: @escaping @Sendable () async -> Bool = {
             await NotificationManager.shared.requestAuthorizationIfNeeded().canSubmit
         },
-        notifier: @escaping Notifier = { header, account in
-            await NotificationManager.shared.notify(header, account: account)
+        notifier: @escaping Notifier = { notification, account, isCurrent in
+            await NotificationManager.shared.notify(notification, account: account, isCurrent: isCurrent)
         }
     ) {
         _account = account
@@ -123,7 +123,7 @@ final class MailMonitor: @unchecked Sendable {
     }
 
     func stop(clearSession: Bool = false) {
-        runState.retireCurrentRun()
+        _ = runState.beginNewRun(cancelDelivery: true)
         if clearSession {
             tokenProvider.clear()
             stateLock.withLock { checkpoint.reset() }
@@ -216,29 +216,38 @@ final class MailMonitor: @unchecked Sendable {
 
 extension MailMonitor {
     func fetchAndNotify(client: IMAPClient, inbox: InboxTracker, generation: Int) async throws {
+        await runState.waitForDelivery()
+        guard runState.isCurrent(generation), !muteNotifications else { return }
         let currentLastSeen = lastSeenUID
-        let uidValidity = inbox.uidValidity
         let mutedUntil = stateLock.withLock { checkpoint.mutedUntil }
         let headers = try await client.fetchHeaders(
             fromUID: currentLastSeen + 1,
             includeMIMEHeaders: !muteNotifications && userDefaults.bool(forKey: MessagePreview.preferenceKey),
             onPush: commandPushHandler(inbox: inbox, generation: generation)
         )
-        guard runState.isCurrent(generation) else { return }
+        guard runState.isCurrent(generation),
+              stateLock.withLock({ checkpoint.mutedUntil == mutedUntil }) else { return }
 
-        let fresh = headers.filter { $0.uid > currentLastSeen }.sorted { $0.uid < $1.uid }
+        var seen = Set<Int>()
+        let fresh = headers.filter { $0.uid > currentLastSeen && seen.insert($0.uid).inserted }
+            .sorted { $0.uid < $1.uid }
+        let count = fresh.count { !$0.wasReceived(before: mutedUntil) }
         var previewError: Error?
-        for header in fresh {
-            guard runState.isCurrent(generation) else { return }
-            guard header.uid > lastSeenUID else { continue }
-            if muteNotifications { break }
-            if header.wasReceived(before: mutedUntil) {
-                advanceCheckpoint(to: header.uid, accountID: account.id, uidValidity: uidValidity)
-                continue
+        if count >= 5, let uid = fresh.last?.uid {
+            let summary = MailNotification.summary(count: count, lastUID: uid, uidValidity: inbox.uidValidity)
+            _ = await submit(summary, through: uid, uidValidity: inbox.uidValidity, generation: generation,
+                             mutedUntil: mutedUntil)
+        } else {
+            for header in fresh {
+                guard runState.isCurrent(generation), !muteNotifications else { return }
+                if header.wasReceived(before: mutedUntil) {
+                    advanceCheckpoint(to: header.uid, accountID: account.id, uidValidity: inbox.uidValidity)
+                    continue
+                }
+                guard await deliver(
+                    header, client: client, inbox: inbox, context: (generation, mutedUntil), previewError: &previewError
+                ) else { break }
             }
-            guard await deliver(
-                header, client: client, inbox: inbox, generation: generation, previewError: &previewError
-            ) else { break }
         }
         guard runState.isCurrent(generation) else { return }
         if let previewError { throw previewError }
@@ -250,19 +259,18 @@ extension MailMonitor {
 
     private func deliver(
         _ header: MessageHeader, client: IMAPClient, inbox: InboxTracker,
-        generation: Int, previewError: inout Error?
+        context: (generation: Int, mutedUntil: Date?), previewError: inout Error?
     ) async -> Bool {
-        let account = self.account
         var notification = header
         func enabled() -> Bool {
-            !muteNotifications && runState.isCurrent(generation)
+            !muteNotifications && runState.isCurrent(context.generation)
                 && userDefaults.bool(forKey: MessagePreview.preferenceKey)
         }
         if previewError == nil, enabled(), await canSubmitNotification() {
             do {
                 if let preview = try await client.fetchPreview(
                     uid: header.uid, isEnabled: enabled,
-                    onPush: commandPushHandler(inbox: inbox, generation: generation)
+                    onPush: commandPushHandler(inbox: inbox, generation: context.generation)
                 ) {
                     notification.applyPreview(preview)
                 }
@@ -270,16 +278,10 @@ extension MailMonitor {
                 previewError = error
             }
         }
-        guard runState.isCurrent(generation), !muteNotifications else { return false }
-        let result = await notifier(notification, account)
-        if case .muted = result { return false }
-        if case .posted = result {
-            advanceCheckpoint(to: header.uid, accountID: account.id, uidValidity: inbox.uidValidity)
-        }
-        guard runState.isCurrent(generation) else { return false }
-        delegate?.monitor(account.id, didNotify: header, result: result)
-        advanceCheckpoint(to: header.uid, accountID: account.id, uidValidity: inbox.uidValidity)
-        return true
+        return await submit(
+            .message(notification), through: header.uid, uidValidity: inbox.uidValidity,
+            generation: context.generation, mutedUntil: context.mutedUntil
+        )
     }
 
     func handleRunError(_ error: Error, generation: Int, backoffCap: inout TimeInterval) async -> Bool {

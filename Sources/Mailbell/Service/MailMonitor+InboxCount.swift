@@ -28,6 +28,7 @@ final class InboxTracker {
 }
 
 extension MailMonitorDelegate {
+    @MainActor func monitor(_: UUID, notificationResult _: NotificationPostResult) {}
     func monitor(_: UUID, didUpdateInboxCount _: Int?, mode _: MenuBarBadgeMode) {}
 }
 

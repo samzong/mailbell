@@ -50,8 +50,7 @@ final class AccountSupervisorTests: XCTestCase {
 
         supervisor.monitor(
             account.id,
-            didNotify: makeHeader(),
-            result: .unavailable("Notifications unavailable outside app bundle.")
+            notificationResult: .unavailable("Notifications unavailable outside app bundle.")
         )
         await Task.yield()
 
@@ -70,15 +69,17 @@ final class AccountSupervisorTests: XCTestCase {
 
         supervisor.monitor(
             account.id,
-            didNotify: makeHeader(),
-            result: .unavailable("Notifications unavailable outside app bundle.")
+            notificationResult: .unavailable("Notifications unavailable outside app bundle.")
         )
         await Task.yield()
 
-        supervisor.monitor(account.id, didNotify: makeHeader(), result: .posted)
+        supervisor.monitor(account.id, notificationResult: .posted)
         await Task.yield()
 
         XCTAssertNil(supervisor.accountStates.first?.lastError)
+        supervisor.monitor(account.id, notificationResult: .missed)
+        supervisor.monitor(account.id, notificationResult: .posted)
+        XCTAssertNotNil(supervisor.accountStates.first?.lastError)
     }
 
     @MainActor
@@ -96,7 +97,4 @@ final class AccountSupervisorTests: XCTestCase {
         return (supervisor, account)
     }
 
-    private func makeHeader() -> MessageHeader {
-        MessageHeader(uid: 1, from: "sender@example.com", subject: "Subject", date: "", gmThreadId: nil)
-    }
 }
