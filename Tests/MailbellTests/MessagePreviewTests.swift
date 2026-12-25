@@ -68,6 +68,41 @@ final class MessagePreviewTests: XCTestCase {
         }
     }
 
+    func testHeaderLikeLinesInOrdinaryMailKeepThePreview() {
+        let text = PreviewPart(section: "1", subtype: "PLAIN", charset: "UTF-8", encoding: "8BIT")
+        let payment = "You received a payment\nFrom: John Smith\nDate: Dec 21, 2026\nAmount: $50.00"
+        XCTAssertEqual(
+            MessagePreview(data: Data(payment.utf8), part: text)?.text,
+            "You received a payment From: John Smith Date: Dec 21, 2026 Amount: $50.00"
+        )
+        for fields in [
+            "You have a new voicemail.\nFrom: +1 555 123 4567\nDate: Dec 21, 2026\nTo: Main line\nDuration: 0:42",
+            "New fax\nFrom: +1 555 123 4567\nSent: 12/21/2026 10:30\nTo: Front desk\nPages: 4",
+            "Contact form\nFrom: jane@example.com\nDate: Dec 21, 2026\nSubject: Quote\nHello",
+            "Website form\nFrom: jane@example.com\nSent: Dec 21, 2026\nMessage: Hello",
+            "Shared mailbox\nFrom: customer@example.com\nSent: 22 Dec 2026\nSubject: Help with order\nHi, I need help",
+            "##- Please type your reply above this line -##\nYour request was updated.",
+            "Am Montag schrieb ich dir schon:\nHallo",
+            "Comme Victor Hugo a écrit :\nLa vie"
+        ] {
+            let lines = fields.split(separator: "\n").joined(separator: " ")
+            let expected = lines.count > 100 ? String(lines.prefix(99)) + "…" : lines
+            XCTAssertEqual(MessagePreview(data: Data(fields.utf8), part: text)?.text, expected, fields)
+        }
+        let request = "From: Jane Doe\nDate: 2026-12-21\nMessage: Hello"
+        XCTAssertEqual(
+            MessagePreview(data: Data(request.utf8), part: text)?.text, "From: Jane Doe Date: 2026-12-21 Message: Hello"
+        )
+    }
+
+    func testHTMLTagsAreGapsForCodesButNotForThePreview() throws {
+        let part = PreviewPart(section: "1", subtype: "HTML", charset: "UTF-8", encoding: "8BIT")
+        let html = "<p>Your code is <span>482913</span><span>10 min</span></p>"
+        let preview = try XCTUnwrap(MessagePreview(data: Data(html.utf8), part: part))
+        XCTAssertEqual(preview.text, "Your code is 48291310 min")
+        XCTAssertEqual(preview.codeText.text.split(separator: " "), ["Your", "code", "is", "482913", "10", "min"])
+    }
+
     func testAttachmentMetadataCannotChangeThePreviewSection() async throws {
         let name = Data("résumé.txt".utf8)
         let connection = ScriptedIMAPConnection(lines: [
@@ -85,7 +120,11 @@ final class MessagePreviewTests: XCTestCase {
         for marker in [
             "On Monday, Alex <dev@example.test>\r\nwrote:",
             "Alex <dev@example.test>\nwrote:",
-            "---------- Forwarded message ---------"
+            "---------- Forwarded message ---------",
+            "-------- Forwarded Message --------",
+            "Begin forwarded message:",
+            "Le lun. 21 déc. 2026, Alex <dev@example.test> a écrit :",
+            "Am Mo., 21. Dez. 2026 um 10:00 Uhr schrieb Alex <dev@example.test>:"
         ] {
             XCTAssertEqual(MessagePreview(data: Data("Yes\n\n\(marker)\n> Old".utf8), part: text)?.text, "Yes")
         }
