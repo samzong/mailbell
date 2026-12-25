@@ -6,6 +6,7 @@ final class MonitorRunState: @unchecked Sendable {
     private struct RetiredRun {
         let task: Task<Void, Never>?
         let client: IMAPClient?
+        let delivery: Task<Bool, Never>?
         let nextGeneration: Int
     }
 
@@ -13,6 +14,7 @@ final class MonitorRunState: @unchecked Sendable {
     private var generation = 0
     private var task: Task<Void, Never>?
     private var client: IMAPClient?
+    private var delivery: Task<Bool, Never>?
 
     var currentGeneration: Int {
         lock.withLock { generation }
@@ -22,15 +24,34 @@ final class MonitorRunState: @unchecked Sendable {
         lock.withLock { generation == candidate }
     }
 
-    func beginNewRun() -> Int {
+    func waitForDelivery() async {
+        _ = await lock.withLock { delivery }?.value
+    }
+
+    func beginDelivery(for candidate: Int, operation: @escaping @Sendable () async -> Bool) -> Task<Bool, Never>? {
+        lock.withLock {
+            guard generation == candidate, delivery == nil else { return nil }
+            let pending = Task {
+                defer { lock.withLock { delivery = nil } }
+                return await operation()
+            }
+            delivery = pending
+            return pending
+        }
+    }
+
+    func beginNewRun(cancelDelivery: Bool = false) -> Int {
         let retired: RetiredRun = lock.withLock {
             generation &+= 1
-            let result = RetiredRun(task: task, client: client, nextGeneration: generation)
+            let result = RetiredRun(
+                task: task, client: client, delivery: cancelDelivery ? delivery : nil, nextGeneration: generation
+            )
             task = nil
             client = nil
             return result
         }
         retired.task?.cancel()
+        retired.delivery?.cancel()
         retired.client?.disconnect()
         return retired.nextGeneration
     }

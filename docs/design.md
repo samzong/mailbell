@@ -153,6 +153,8 @@ refreshFailed / tokenRevoked
 
 The app must handle sleep, wake, network changes, VPN changes, access-token refresh, and refresh-token revocation. The reconnect checkpoint is the per-account, per-mailbox pair `(UIDVALIDITY, lastSeenUID)`: if `UIDVALIDITY` is unchanged, fetch headers for UIDs above the checkpoint and notify the gap; if it changed, rebaseline without notifying the backlog. A dead refresh token is not recoverable automatically and must route that account to `reauthRequired`, never to a silent retry loop.
 
+A fetch with at least five eligible messages sends one account summary with the message count. Mailbell retries a failed macOS request twice. If both retries fail, it shows a warning and continues with later mail. The unread count can wait during these retries.
+
 ## Performance and Energy Budget
 
 The design is push-based (IMAP IDLE) and never content-polls. The happy path is already fast — IDLE delivers `EXISTS` within ~1s — so the real work is shrinking the window where the connection is silently dead and no events arrive:

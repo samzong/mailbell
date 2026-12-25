@@ -191,7 +191,6 @@ private final class MonitorStatusRecorder: MailMonitorDelegate, @unchecked Senda
         onStatus(status)
     }
 
-    func monitor(_: UUID, didNotify _: MessageHeader, result _: NotificationPostResult) {}
 }
 
 private final class InMemoryKeychain: @unchecked Sendable {

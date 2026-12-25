@@ -170,7 +170,8 @@ private extension MuteNotificationsTests {
                     accountID: account.id, providerID: .gmail, config: config, tokenStore: tokenStore),
                 clientFactory: { IMAPClient(connection: connection) },
                 idleTimeoutProvider: { 300 },
-                notifier: { [self] header, _ in
+                notifier: { [self] notification, _, _ in
+                    guard case let .message(header) = notification else { return .muted }
                     notified.append(header.uid)
                     onNotify?()
                     return .posted

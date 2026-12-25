@@ -122,7 +122,7 @@ final class MessagePreviewTests: XCTestCase {
         let monitor = MailMonitor(
             account: account, config: OAuthConfig(clientID: "test", clientSecret: nil), userDefaults: defaults,
             canSubmitNotification: { false },
-            notifier: { _, _ in .notAuthorized(.init(isBundled: true, status: .denied)) }
+            notifier: { _, _, _ in .notAuthorized(.init(isBundled: true, status: .denied)) }
         )
         let data = Data("Subject: Private\r\n\r\n".utf8)
         let connection = ScriptedIMAPConnection(
@@ -147,7 +147,8 @@ final class MessagePreviewTests: XCTestCase {
         let monitor = MailMonitor(
             account: account, config: OAuthConfig(clientID: "test", clientSecret: nil), userDefaults: defaults,
             canSubmitNotification: { true },
-            notifier: { header, _ in
+            notifier: { notification, _, _ in
+                guard case let .message(header) = notification else { return .muted }
                 attempts.increment()
                 XCTAssertEqual(header.uid, attempts.value)
                 XCTAssertNil(header.preview)

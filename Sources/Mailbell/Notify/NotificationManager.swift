@@ -5,7 +5,12 @@ import Foundation
 private let notificationWebmailURLKey = "webmailURL"
 private let notificationAccountIDKey = "accountID"
 
-struct NotificationAuthorizationState {
+enum MailNotification: Sendable {
+    case message(MessageHeader)
+    case summary(count: Int, lastUID: Int, uidValidity: Int)
+}
+
+struct NotificationAuthorizationState: Sendable {
     let isBundled: Bool
     let status: UNAuthorizationStatus
 
@@ -34,16 +39,17 @@ struct NotificationAuthorizationState {
     }
 }
 
-enum NotificationPostResult {
+enum NotificationPostResult: Sendable {
     case posted
     case muted
     case unavailable(String)
     case notAuthorized(NotificationAuthorizationState)
     case failed(String)
+    case missed
 
     var userMessage: String? {
         switch self {
-        case .posted, .muted:
+        case .posted, .muted, .missed:
             return nil
         case let .unavailable(message):
             return message
@@ -112,25 +118,62 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     }
 
     func notify(
-        _ header: MessageHeader, account: MailAccount, accounts: [MailAccount] = [],
-        preferences: UserDefaults = .standard
+        _ notification: MailNotification, account: MailAccount, accounts: [MailAccount] = [],
+        preferences: UserDefaults = .standard, isCurrent: @Sendable () -> Bool = { true }
     ) async -> NotificationPostResult {
+        guard isCurrent() else { return .muted }
         guard isBundled else {
-            // The log is public, so it names the message without its address, sender, subject or link.
             let accountID = account.id.uuidString
-            Log.info("[notify] New message UID \(header.uid) for account \(accountID); run the packaged app to see it.")
+            if case let .message(header) = notification {
+                let message = "[notify] New message UID \(header.uid) for account \(accountID)"
+                Log.info(message + "; run the packaged app to see it.")
+            }
             return .unavailable("Notifications unavailable outside app bundle.")
         }
 
         let state = await requestAuthorizationIfNeeded()
+        guard isCurrent(), !preferences.bool(forKey: AppState.muteNotificationsKey) else { return .muted }
         guard state.canSubmit else {
             let message = state.detail
             Log.error("Notification skipped: \(message)")
             return .notAuthorized(state)
         }
 
-        guard !preferences.bool(forKey: AppState.muteNotificationsKey) else { return .muted }
-        return await add(request(for: header, account: account, accounts: accounts, preferences: preferences))
+        let request = switch notification {
+        case let .message(header):
+            self.request(for: header, account: account, accounts: accounts, preferences: preferences)
+        case let .summary(count, lastUID, uidValidity):
+            summaryRequest(count: count, lastUID: lastUID, uidValidity: uidValidity, account: account)
+        }
+        return await Self.post(request, isCurrent: isCurrent, submit: add)
+    }
+
+    static func post(
+        _ request: UNNotificationRequest, isCurrent: () -> Bool,
+        submit: (UNNotificationRequest) async -> NotificationPostResult
+    ) async -> NotificationPostResult {
+        for attempt in 0 ... 2 {
+            guard isCurrent() else { return .muted }
+            let result = await submit(request)
+            guard case .failed = result else { return result }
+            if attempt < 2 { try? await Task.sleep(for: .milliseconds(500 * (attempt + 1))) }
+        }
+        return .missed
+    }
+
+    func summaryRequest(count: Int, lastUID: Int, uidValidity: Int, account: MailAccount) -> UNNotificationRequest {
+        let content = UNMutableNotificationContent()
+        content.title = "\(count) new emails"
+        content.body = NotificationText.singleLine(account.email)
+        content.sound = .default
+        content.userInfo = [
+            notificationWebmailURLKey: MailProviderRegistry.provider(for: account.providerID)
+                .webmailURL(for: account).absoluteString,
+            notificationAccountIDKey: account.id.uuidString
+        ]
+        return UNNotificationRequest(
+            identifier: "mailbell.\(account.id).summary.\(uidValidity).\(lastUID)", content: content, trigger: nil
+        )
     }
 
     func request(

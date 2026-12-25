@@ -144,7 +144,8 @@ final class GitHubCommentTests: XCTestCase {
             account: MailAccount(providerID: .gmail, email: "test@example.org"),
             config: OAuthConfig(clientID: "test", clientSecret: nil), userDefaults: defaults,
             canSubmitNotification: { true },
-            notifier: { @MainActor message, account in
+            notifier: { @MainActor notification, account, _ in
+                guard case let .message(message) = notification else { return .muted }
                 guard let settings = UserDefaults(suiteName: suite) else { return .muted }
                 return Self.verifyDelivery(
                     message: message, account: account, settings: settings, enabled: enabled, expected: expected

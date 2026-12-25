@@ -295,7 +295,7 @@ private extension InboxCountTests {
                 accountID: account.id, providerID: .gmail, config: config, tokenStore: store),
             clientFactory: { IMAPClient(connection: connection) },
             idleTimeoutProvider: { 300 },
-            notifier: { _, _ in .posted }
+            notifier: { _, _, _ in .posted }
         )
         monitor.delegate = recorder
         monitor.start()
@@ -320,7 +320,6 @@ private final class InboxCountRecorder: MailMonitorDelegate, @unchecked Sendable
     }
 
     func monitor(_: UUID, didChangeStatus _: MonitorStatus, error _: String?) {}
-    func monitor(_: UUID, didNotify _: MessageHeader, result _: NotificationPostResult) {}
 
     func monitor(_: UUID, didUpdateInboxCount count: Int?, mode _: MenuBarBadgeMode) {
         guard let count else { return }

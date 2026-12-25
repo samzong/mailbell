@@ -276,7 +276,6 @@ final class StatusHistoryRecorder: MailMonitorDelegate, @unchecked Sendable {
         onStatus?(status)
     }
 
-    func monitor(_: UUID, didNotify _: MessageHeader, result _: NotificationPostResult) {}
 }
 
 /// Replays `lines`, then holds `readLine()` open until `cancel()` fires (like an active IDLE).

@@ -43,7 +43,7 @@ final class AccountSupervisor {
     private var statuses: [UUID: MonitorStatus] = [:]
     private var inboxCounts: [UUID: Int] = [:]
     private var connectionErrors: [UUID: String] = [:]
-    private var notificationErrors: [UUID: String] = [:]
+    private var notificationErrors: [UUID: (current: String?, missed: Bool)] = [:]
     var webmailOpenErrors: [UUID: String] = [:]
     private var badgeMode: MenuBarBadgeMode
     private var muteNotifications: Bool
@@ -89,7 +89,7 @@ final class AccountSupervisor {
                 AccountRuntimeState(
                     account: account,
                     status: statuses[account.id] ?? initialStatus(for: account),
-                    lastError: connectionErrors[account.id] ?? notificationErrors[account.id],
+                    lastError: connectionErrors[account.id] ?? notificationWarning(account.id),
                     webmailOpenError: webmailOpenErrors[account.id],
                     inboxCount: inboxCounts[account.id]
                 )
@@ -271,10 +271,10 @@ final class AccountSupervisor {
         let monitor = MailMonitor(
             account: account, config: config, userDefaults: userDefaults,
             badgeMode: badgeMode, muteNotifications: muteNotifications,
-            notifier: { @MainActor [weak self] header, account in
+            notifier: { @MainActor [weak self] notification, account, isCurrent in
                 guard let self else { return .muted }
                 return await NotificationManager.shared.notify(
-                    header, account: account, accounts: accounts, preferences: userDefaults
+                    notification, account: account, accounts: accounts, preferences: userDefaults, isCurrent: isCurrent
                 )
             }
         )
@@ -347,15 +347,17 @@ extension AccountSupervisor: MailMonitorDelegate {
         }
     }
 
-    nonisolated func monitor(_ accountID: UUID, didNotify _: MessageHeader, result: NotificationPostResult) {
-        Task { @MainActor [weak self] in
-            if let message = result.userMessage {
-                self?.notificationErrors[accountID] = message
-            } else {
-                self?.notificationErrors[accountID] = nil
-            }
-            self?.publish()
-        }
+    func monitor(_ accountID: UUID, notificationResult result: NotificationPostResult) {
+        let missed = if case .missed = result { true } else { notificationErrors[accountID]?.missed ?? false }
+        notificationErrors[accountID] = (result.userMessage, missed)
+        publish()
+    }
+
+    private func notificationWarning(_ accountID: UUID) -> String? {
+        guard let error = notificationErrors[accountID] else { return nil }
+        if let current = error.current { return current }
+        guard error.missed else { return nil }
+        return "Mailbell could not deliver some notifications. Open Gmail to check for new mail."
     }
 
     nonisolated func monitor(_ accountID: UUID, didUpdateInboxCount count: Int?, mode: MenuBarBadgeMode) {

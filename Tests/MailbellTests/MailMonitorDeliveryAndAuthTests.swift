@@ -102,7 +102,8 @@ final class MailMonitorDeliveryAndAuthTests: XCTestCase {
             tokenProvider: try makeValidTokenProvider(account: account),
             clientFactory: { IMAPClient(connection: attemptCounter.next() == 1 ? firstConn : secondConn) },
             idleTimeoutProvider: { 300 },
-            notifier: { header, _ in
+            notifier: { notification, _, _ in
+                guard case let .message(header) = notification else { return .muted }
                 deliveredUIDs.record(header.uid)
                 if header.uid == 9 { await notifyGate.wait() }
                 return .posted
@@ -145,7 +146,7 @@ final class MailMonitorDeliveryAndAuthTests: XCTestCase {
             tokenProvider: try makeValidTokenProvider(account: account),
             clientFactory: { IMAPClient(connection: conn) },
             idleTimeoutProvider: { 300 },
-            notifier: { _, _ in
+            notifier: { _, _, _ in
                 await notifyGate.wait()
                 return .posted
             }
@@ -178,7 +179,7 @@ final class MailMonitorDeliveryAndAuthTests: XCTestCase {
             clientFactory: { IMAPClient(connection: connection) },
             idleTimeoutProvider: { 300 },
             backoffDelayProvider: { _ in 0.01 },
-            notifier: { _, _ in .posted }
+            notifier: { _, _, _ in .posted }
         )
         monitor.start()
         defer { monitor.stop() }
@@ -266,7 +267,7 @@ private extension MailMonitorDeliveryAndAuthTests {
                 caps.record(cap)
                 return 0.001
             },
-            notifier: { _, _ in .posted }
+            notifier: { _, _, _ in .posted }
         )
         monitor.start()
         defer { monitor.stop() }
