@@ -65,7 +65,19 @@ For example, `v0.1.0-rc.1` and `v0.1.0` both use `0.1.0` as the short version. G
 
 Use a full clone with all release tags. Both the version and the build number must exceed those of all earlier release tags. Before you create a tag, run `Scripts/check-release-tag.sh v0.1.0-rc.1` with the proposed tag. The check fails while any other tag that starts with `v` does not follow this format; rename or delete such a tag first.
 
-When you push the tag, the release workflow validates the version and runs `make check` before packaging. The DMG filename includes the full version, for example `Mailbell-0.1.0-rc.1-arm64.dmg`. Only stable releases update Latest.
+When you push the tag, the release workflow validates the version and runs `make check` before packaging. The DMG filename includes the full version, for example `Mailbell-0.1.0-rc.1-arm64.dmg`. The workflow creates a draft release, because its DMG is ad hoc signed, and records an attestation that it built that DMG from the tag.
+
+To publish, a maintainer with a Developer ID Application certificate runs `Scripts/sign-release.sh v0.1.0-rc.1` on their Mac. It needs Xcode and a `gh` that is signed in with write access. The script:
+
+1. Accepts only a draft whose single file is the DMG, for a tag whose commit is on `main`.
+2. Checks the attestation, so it signs only a DMG that the release workflow built from that tag.
+3. Shows the repository, commit and identity, and asks before it signs. Pass `--yes` to skip the question.
+4. Signs the app with the hardened runtime, then notarizes and staples the app and a new DMG. Only the app is taken from the CI build.
+5. Uploads the signed DMG in place of the CI build and publishes the release. Only stable releases update Latest.
+
+Pass `--keep-draft` to stop before publishing. Run the script again without it to publish that same DMG.
+
+The signing key and the notarization credentials stay in that maintainer's keychain and are not stored in GitHub. Save the credentials once with `xcrun notarytool store-credentials mailbell-notary`, or set `NOTARY_PROFILE` to another profile name. If the keychain holds more than one Developer ID Application identity, set `RELEASE_SIGN_IDENTITY`.
 
 ## License
 
