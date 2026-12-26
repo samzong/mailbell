@@ -46,7 +46,7 @@ MenuBarExtra
   -> new message event
   -> fetch headers and, if enabled, a short text preview
   -> UNUserNotificationCenter notification
-  -> open Gmail Web or select Open in GitHub for a verified pull request or issue
+  -> open Gmail Web, select Open in GitHub for a verified pull request or issue, or select Copy Code for a clear verification code
 ```
 
 ## Transport Choice
@@ -117,7 +117,9 @@ Mailbell requests the needed headers in one `BODY.PEEK` command. For mail from `
 
 **Open in GitHub** opens that pull request or issue in the account's browser. With previews on, Mailbell can link to a specific comment or review. The signature must cover the full body and the MIME headers. The complete plain text part must fit below the preview limit. Mailbell compares the link and message ID in the final GitHub footer with the signed subject. It builds the URL locally and discards tracking parameters. The separate `Message-ID` header can be unsigned, so Mailbell ignores it. Inline comments have a different ID from the review. For those comments or any failed footer check, the button opens the page.
 
-Message previews are off by default. For an eligible notification, check the preference and notification permission before requesting the MIME structure. Use a partial `BODY.PEEK` request for at most 4096 encoded bytes of inline text. Prefer plain text and strip HTML locally without loading remote resources. Skip attachments. If the preview is unavailable, keep the subject in the notification body. Never log or persist the preview in Mailbell.
+Message previews are off by default. For an eligible notification, check the preference and notification permission before requesting the MIME structure. Use a partial `BODY.PEEK` request for at most 16384 encoded bytes of inline text. Prefer plain text and strip HTML locally without loading remote resources. Skip attachments. If the preview is unavailable, keep the subject in the notification body. Never log or persist previews or verification codes in Mailbell.
+
+When `otpx` finds one unambiguous verification code in the subject or enabled preview, Mailbell adds a Copy Code notification action. If the user selects Copy Code on an unlocked Mac, Mailbell writes the code to the local pasteboard. Mailbell marks the pasteboard item with `org.nspasteboard.ConcealedType` and `.currentHostOnly`. This action does not open Gmail or change window focus.
 
 ## State Machine
 
