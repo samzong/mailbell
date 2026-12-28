@@ -12,9 +12,9 @@ struct InboxOpenPlan {
     /// account is connected or connecting, when its row shows no warning.
     init(states: [AccountRuntimeState], includeAll: Bool = false) {
         let enabled = states.inMenuOrder.filter(\.account.isEnabled)
-        let hasCount = enabled.contains { ($0.visibleInboxCount ?? 0) > 0 }
+        let hasCount = enabled.contains { ($0.visibleInboxCount?.value ?? 0) > 0 }
         let notKnownEmpty = enabled.filter {
-            $0.inboxCount != 0 || ($0.status != .connected && $0.status != .connecting)
+            $0.inboxCount?.value != 0 || ($0.status != .connected && $0.status != .connecting)
         }
         countedOnly = !includeAll && hasCount && notKnownEmpty.count < enabled.count
         accountIDs = (includeAll ? enabled : notKnownEmpty).map(\.id)

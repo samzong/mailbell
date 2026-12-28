@@ -3,7 +3,7 @@ import Foundation
 protocol MailMonitorDelegate: AnyObject {
     func monitor(_ accountID: UUID, didChangeStatus status: MonitorStatus, error: String?)
     @MainActor func monitor(_ accountID: UUID, notificationResult: NotificationPostResult)
-    func monitor(_ accountID: UUID, didUpdateInboxCount count: Int?, mode: MenuBarBadgeMode)
+    func monitor(_ accountID: UUID, didUpdateInboxCount count: InboxCount?, mode: MenuBarBadgeMode)
 }
 
 /// Runs one account's IMAP connection state machine:
