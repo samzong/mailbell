@@ -19,6 +19,17 @@ final class VerificationCodeSubjectTests: XCTestCase {
         }
     }
 
+    func testPartOfAJoinedSubjectCodeIsNeverTheCode() {
+        let subjects = [
+            "4829-AB3F is your Example code", "WDJB-4829 is your Example code", "Your code is WDJB-4829",
+            "Your verification code: 4829-AB3F", "Your verification code: WDJB–4829"
+        ]
+        for subject in subjects {
+            XCTAssertNil(VerificationCode.extract(subject: subject), subject)
+        }
+        XCTAssertEqual(VerificationCode.extract(subject: "Your verification code: 482913-Example"), "482913")
+    }
+
     func testSubjectNumberNextToCodeWordingIsTheCode() {
         let subjects = [
             ("482913 is your Example verification code", "482913"), ("G-482913 is your Example code", "482913"),
