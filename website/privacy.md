@@ -19,7 +19,7 @@ Mailbell stores access and refresh tokens in the macOS Keychain. The packaged ap
 
 The v0.0.4 download does not include the GitHub action, message previews, or inbox counts. These features are available in builds from the main branch.
 
-- **Message previews** are off by default. If you turn them on, Mailbell adds `Content-Type`, `MIME-Version`, and `Content-Transfer-Encoding` to the header request. It reads up to 4 KB from a text part of each new message. Mailbell also reads the message structure, which can include attachment names, types, and sizes. With previews on, Mailbell can use those headers and the same 4 KB to open a specific GitHub comment or review. It does not fetch more text for this action. Mailbell does not save previews. macOS can retain them in Notification Center.
+- **Message previews** are off by default. If you turn them on, Mailbell adds `Content-Type`, `MIME-Version`, and `Content-Transfer-Encoding` to the header request. It reads up to 16 KB from a text part of each new message. Mailbell also reads the message structure, which can include attachment names, types, and sizes. With previews on, Mailbell can use those headers and the same 16 KB to open a specific GitHub comment. Mailbell also uses that local preview to add a Copy Code action for one-time sign-in codes. It does not fetch more text for either action. If you select Copy Code, Mailbell writes the code to the local macOS pasteboard as a concealed local-only item. Mailbell does not save previews or codes. macOS can retain notification text in Notification Center.
 - **Inbox counts** for the optional menu bar counter: unread and total message numbers read over IMAP; kept in memory only
 
 ### Sent to Google (by design)

@@ -69,6 +69,16 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
 
     private let linkAction: NotificationLinkAction?
     var openLinkHandler: (@MainActor (UUID?, URL) async -> Void)?
+    var copyCodeHandler: @MainActor (String) -> Void = { VerificationCode.copy($0) }
+
+    static let copyCodeIdentifier = "mailbell.copyCode"
+    static let copyCodeCategory = UNNotificationCategory(
+        identifier: copyCodeIdentifier,
+        actions: [
+            UNNotificationAction(identifier: copyCodeIdentifier, title: "Copy Code", options: [.authenticationRequired])
+        ],
+        intentIdentifiers: []
+    )
 
     private var notificationCenter: UNUserNotificationCenter? {
         isBundled ? UNUserNotificationCenter.current() : nil
@@ -87,8 +97,12 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
         super.init()
         if let notificationCenter {
             notificationCenter.delegate = self
-            notificationCenter.setNotificationCategories(linkAction.map { [$0.category] } ?? [])
+            notificationCenter.setNotificationCategories(Self.categories(linkAction: linkAction))
         }
+    }
+
+    static func categories(linkAction: NotificationLinkAction?) -> Set<UNNotificationCategory> {
+        Set(linkAction.map { [$0.category] } ?? []).union([copyCodeCategory])
     }
 
     func authorizationState() async -> NotificationAuthorizationState {
@@ -200,6 +214,15 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
         ]
 
         linkAction?.apply(to: content, for: header)
+        let code = if let preview = header.preview {
+            preview.verificationCode
+        } else {
+            VerificationCode.extract(subject: header.subject, from: header.from)
+        }
+        if content.categoryIdentifier.isEmpty, let code, VerificationCode.isValid(code) {
+            content.categoryIdentifier = Self.copyCodeIdentifier
+            content.userInfo[Self.copyCodeIdentifier] = code
+        }
         return UNNotificationRequest(
             identifier: "mailbell.\(account.id.uuidString).\(header.uid)",
             content: content,
@@ -237,6 +260,13 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     }
 
     func open(action: String, content: UNNotificationContent) async {
+        if action == Self.copyCodeIdentifier {
+            guard content.categoryIdentifier == Self.copyCodeIdentifier,
+                  let code = content.userInfo[Self.copyCodeIdentifier] as? String,
+                  VerificationCode.isValid(code) else { return }
+            copyCodeHandler(code)
+            return
+        }
         guard let url = destination(for: action, in: content) else { return }
         let accountID = (content.userInfo[notificationAccountIDKey] as? String).flatMap(UUID.init(uuidString:))
         if let openLinkHandler {

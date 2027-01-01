@@ -44,7 +44,7 @@ MenuBarExtra
 - Do not log tokens, OAuth codes, client secrets, IMAP auth payloads, or raw message bodies.
 - A Google desktop OAuth client secret is not confidential, but still avoid treating it as regular app text outside the configured storage path.
 - IMAP requires the broad `https://mail.google.com/` scope. Do not claim a narrower Gmail API scope works for the current IMAP implementation.
-- Fetch only headers by default. If the user enables message previews, read up to 4096 encoded bytes of inline text with BODY.PEEK. Never fetch attachments or save preview text in Mailbell.
+- Fetch only headers by default. If the user enables message previews, read up to 16384 encoded bytes of inline text with BODY.PEEK. Never fetch attachments, log verification codes, or save preview text in Mailbell.
 
 ## State And Reliability
 

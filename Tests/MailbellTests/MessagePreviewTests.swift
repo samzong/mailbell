@@ -45,7 +45,7 @@ final class MessagePreviewTests: XCTestCase {
         let result = try await client.fetchPreview(uid: 7, isEnabled: { true }, onPush: { pushes.append($0) })
         XCTAssertEqual(result?.text, "Thanks! ☕")
         XCTAssertEqual(pushes, [.newMessages(exists: 4)])
-        XCTAssertEqual(connection.sentLines.last, "A0002 UID FETCH 7 (UID BODY.PEEK[1.2]<0.4096>)")
+        XCTAssertEqual(connection.sentLines.last, "A0002 UID FETCH 7 (UID BODY.PEEK[1.2]<0.16384>)")
     }
 
     func testHTMLPreviewExcludesCodeLinksSignatureAndQuotedHistory() async throws {

@@ -3,18 +3,25 @@ import Foundation
 struct MessagePreview {
     let text: String?
     let completePlainText: String?
+    let decodedBody: String
+    let isHTML: Bool
+    let isComplete: Bool
 
     static let preferenceKey = "mailbell.showMessagePreview"
-    static let byteLimit = 4096
+    static let byteLimit = 16384
 
     init?(data: Data, part: PreviewPart) {
-        var complete = part.isPrimaryAlternative && part.octets == data.count && data.count < Self.byteLimit
+        var complete = part.octets == data.count && data.count < Self.byteLimit
         guard data.count <= Self.byteLimit,
               let bytes = Self.transferDecoded(data, encoding: part.encoding, complete: &complete),
               let decoded = Self.decodeText(bytes, charset: part.charset, complete: &complete) else { return nil }
         let validCharset = part.charset == "UTF-8" || (part.charset == "US-ASCII" && bytes.allSatisfy { $0 < 128 })
-        completePlainText = complete && validCharset ? decoded : nil
-        text = Self.summary(part.subtype == "HTML" ? Self.plainText(decoded) : decoded)
+        let htmlPart = part.subtype == "HTML"
+        completePlainText = part.isPrimaryAlternative && complete && validCharset ? decoded : nil
+        decodedBody = decoded
+        isHTML = htmlPart
+        isComplete = complete
+        text = Self.summary(htmlPart ? Self.plainText(decoded) : decoded)
     }
 
     private static func summary(_ plain: String) -> String? {

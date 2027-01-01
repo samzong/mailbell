@@ -16,6 +16,13 @@ struct MessageHeader: Identifiable, Equatable {
     struct Preview: Equatable {
         let text: String?
         let gitHubCommentURL: URL?
+        let verificationCode: String?
+
+        init(text: String?, gitHubCommentURL: URL?, verificationCode: String? = nil) {
+            self.text = text
+            self.gitHubCommentURL = gitHubCommentURL
+            self.verificationCode = verificationCode
+        }
     }
 
     var gitHubURL: URL? { preview?.gitHubCommentURL ?? gitHub?.url }
@@ -23,7 +30,17 @@ struct MessageHeader: Identifiable, Equatable {
     var id: Int { uid }
 
     mutating func applyPreview(_ message: MessagePreview) {
-        preview = Preview(text: message.text, gitHubCommentURL: gitHub?.commentURL(in: message.completePlainText))
+        preview = Preview(
+            text: message.text,
+            gitHubCommentURL: gitHub?.commentURL(in: message.completePlainText),
+            verificationCode: VerificationCode.extract(
+                subject: subject,
+                from: from,
+                body: message.decodedBody,
+                isHTML: message.isHTML,
+                isComplete: message.isComplete
+            )
+        )
     }
 
     func wasReceived(before date: Date?) -> Bool {
