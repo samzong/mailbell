@@ -26,3 +26,4 @@ shellcheck Scripts/*.sh
 Scripts/test-release-tag.sh
 make check
 Scripts/test-install.sh
+Scripts/test-sign-release.sh

@@ -6,6 +6,8 @@ on:
 
 permissions:
   contents: write
+  id-token: write
+  attestations: write
 
 jobs:
   release:
@@ -37,6 +39,12 @@ jobs:
       - name: Verify DMG
         run: hdiutil verify ".build/Mailbell-${{ steps.v.outputs.version }}-arm64.dmg"
 
+      # Scripts/sign-release.sh signs only a DMG that carries this proof of where it was built.
+      - name: Attest that this workflow built the DMG
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
+        with:
+          subject-path: .build/Mailbell-${{ steps.v.outputs.version }}-arm64.dmg
+
       - name: Generate release notes
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -48,18 +56,26 @@ jobs:
             -f tag_name="v${{ steps.v.outputs.version }}" > generated_notes.json
           jq -er '.body | select(type == "string" and test("\\S"))' generated_notes.json > release_notes.md
 
-      - name: Create GitHub Release
+      # The DMG is ad hoc signed here. Scripts/sign-release.sh replaces it with a signed and
+      # notarized copy and publishes the release, so the draft is never a public download.
+      - name: Create draft GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ steps.v.outputs.version }}
         run: |
           set -euo pipefail
-          args=(--latest)
+          # A second run for the same tag would add a second draft.
+          if gh release view "v$VERSION" > /dev/null 2>&1; then
+            echo "A release for v$VERSION already exists. Delete it before running this workflow again." >&2
+            exit 1
+          fi
+          prerelease=false
           if [[ "$VERSION" == *-* ]]; then
-            args=(--prerelease --latest=false)
+            prerelease=true
           fi
           gh release create "v$VERSION" \
             ".build/Mailbell-$VERSION-arm64.dmg" \
+            --draft \
             --title "v$VERSION" \
             --notes-file release_notes.md \
-            "${args[@]}"
+            --prerelease="$prerelease"
