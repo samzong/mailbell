@@ -28,7 +28,7 @@ struct OpenInboxesCommands: View {
         guard states.filter(\.account.isEnabled).count > 1 else { return [] }
         let openAll = Command(title: "Open All Inboxes", includeAll: true)
         guard InboxOpenPlan(states: states).countedOnly else { return [openAll] }
-        let title = badgeMode == .unread ? "Open Unread Inboxes" : "Open Inboxes With Mail"
+        let title = badgeMode.countsUnread ? "Open Unread Inboxes" : "Open Inboxes With Mail"
         return [Command(title: title, includeAll: false), openAll]
     }
 }

@@ -94,6 +94,25 @@ final class InboxCountTests: XCTestCase {
         XCTAssertEqual(session.recorder.counts.last, 1, "sent=\(session.connection.sentLines)")
     }
 
+    func testUnreadAndTotalUpdateTogether() async throws {
+        let session = try await runSession(
+            mode: .unreadAndTotal, muted: true, idles: 3, lines: Self.examineLines(exists: 10) + [
+                "* ESEARCH (TAG \"A0003\") UID COUNT 3", "A0003 OK SEARCH completed",
+                "+ idling", "* 1 EXPUNGE", "A0004 OK IDLE completed",
+                "* ESEARCH (TAG \"A0005\") UID COUNT 3", "A0005 OK SEARCH completed",
+                "+ idling", "* 1 FETCH (FLAGS (\\Seen))", "A0006 OK IDLE completed",
+                "* ESEARCH (TAG \"A0007\") UID COUNT 2", "A0007 OK SEARCH completed",
+                "+ idling"
+            ])
+        defer { session.monitor.stop() }
+
+        XCTAssertEqual(
+            session.recorder.readings,
+            [InboxCount(3, total: 10), InboxCount(3, total: 9), InboxCount(2, total: 9)],
+            "sent=\(session.connection.sentLines)"
+        )
+    }
+
     func testNewMailIsFetchedBeforeCountAndSurvivesItsRejection() async throws {
         let session = try await runSession(mode: .unread, lines: Self.examineLines(exists: 3) + [
             "A0003 OK UID FETCH completed",
@@ -120,14 +139,14 @@ final class InboxCountStateTests: XCTestCase {
         let (appState, supervisor) = (fixture.appState, fixture.supervisor)
         for state in appState.accounts {
             supervisor.monitor(state.id, didChangeStatus: .connected, error: nil)
-            supervisor.monitor(state.id, didUpdateInboxCount: 4, mode: .totalMessages)
+            supervisor.monitor(state.id, didUpdateInboxCount: InboxCount(4), mode: .totalMessages)
         }
         await Task.yield()
         XCTAssertEqual(appState.menuBarBadgeText, "8")
         XCTAssertEqual(MenuContent.accountRowTitle(for: appState.accounts[0]), "a@example.com (4)")
 
         for state in appState.accounts {
-            supervisor.monitor(state.id, didUpdateInboxCount: 0, mode: .totalMessages)
+            supervisor.monitor(state.id, didUpdateInboxCount: InboxCount(0), mode: .totalMessages)
         }
         await Task.yield()
         XCTAssertNil(appState.menuBarBadgeText)
@@ -137,15 +156,46 @@ final class InboxCountStateTests: XCTestCase {
         XCTAssertTrue(relaunched.muteNotifications)
     }
 
+    func testUnreadAndTotalStaysVisibleUntilInboxesAreEmpty() async {
+        let fixture = makeAppState()
+        let (appState, supervisor) = (fixture.appState, fixture.supervisor)
+        appState.badgeMode = .unreadAndTotal
+        supervisor.reconnectAllTask?.cancel()
+        let ids = appState.accounts.map(\.id)
+        func update(_ counts: [InboxCount]) async {
+            for (id, count) in zip(ids, counts) {
+                supervisor.monitor(id, didChangeStatus: .connected, error: nil)
+                supervisor.monitor(id, didUpdateInboxCount: count, mode: .unreadAndTotal)
+            }
+            await Task.yield()
+        }
+
+        await update([InboxCount(3, total: 40), InboxCount(0, total: 7)])
+        XCTAssertEqual(appState.menuBarBadgeText, "3 (47)")
+        XCTAssertEqual(
+            appState.accounts.inMenuOrder.map { MenuContent.accountRowTitle(for: $0) },
+            ["a@example.com · 3 (40)", "b@example.com · 0 (7)"]
+        )
+
+        await update([InboxCount(0, total: 40), InboxCount(0, total: 7)])
+        XCTAssertEqual(appState.menuBarBadgeText, "0 (47)")
+
+        await update([InboxCount(0, total: 0), InboxCount(0, total: 0)])
+        XCTAssertNil(appState.menuBarBadgeText)
+
+        let relaunched = AppState(userDefaults: fixture.defaults, supervisor: supervisor)
+        XCTAssertEqual(relaunched.badgeMode, .unreadAndTotal)
+    }
+
     func testCountFromPreviousModeOrDisabledAccountIsDiscarded() async {
         let fixture = makeAppState()
         let (appState, supervisor) = (fixture.appState, fixture.supervisor)
         let (first, second) = (appState.accounts[0].id, appState.accounts[1].id)
         supervisor.monitor(first, didChangeStatus: .connected, error: nil)
-        supervisor.monitor(first, didUpdateInboxCount: 50, mode: .totalMessages)
+        supervisor.monitor(first, didUpdateInboxCount: InboxCount(50), mode: .totalMessages)
         appState.badgeMode = .unread
         supervisor.setEnabled(false, accountID: second)
-        supervisor.monitor(second, didUpdateInboxCount: 9, mode: .unread)
+        supervisor.monitor(second, didUpdateInboxCount: InboxCount(9), mode: .unread)
         await Task.yield()
 
         XCTAssertEqual(supervisor.accountStates.map(\.inboxCount), [nil, nil])
@@ -156,7 +206,7 @@ final class InboxCountStateTests: XCTestCase {
         let (appState, supervisor) = (fixture.appState, fixture.supervisor)
         let id = appState.accounts[0].id
         supervisor.monitor(id, didChangeStatus: .connected, error: nil)
-        supervisor.monitor(id, didUpdateInboxCount: 7, mode: .totalMessages)
+        supervisor.monitor(id, didUpdateInboxCount: InboxCount(7), mode: .totalMessages)
         await Task.yield()
         XCTAssertEqual(appState.menuBarBadgeText, "7")
 
@@ -187,8 +237,11 @@ final class InboxCountStateTests: XCTestCase {
 
     func testCountIsHiddenUnlessAccountIsWatching() {
         var state = AccountRuntimeState(
-            account: MailAccount(providerID: .gmail, email: "a@example.com"), status: .connected, inboxCount: 3)
-        XCTAssertEqual(state.visibleInboxCount, 3)
+            account: MailAccount(providerID: .gmail, email: "a@example.com"),
+            status: .connected,
+            inboxCount: InboxCount(3)
+        )
+        XCTAssertEqual(state.visibleInboxCount, InboxCount(3))
 
         state.status = .signedOut
         XCTAssertNil(state.visibleInboxCount)
@@ -203,17 +256,17 @@ final class InboxCountStateTests: XCTestCase {
         let (appState, supervisor) = (fixture.appState, fixture.supervisor)
         let id = appState.accounts[0].id
         supervisor.monitor(id, didChangeStatus: .connected, error: nil)
-        supervisor.monitor(id, didUpdateInboxCount: 50, mode: .totalMessages)
+        supervisor.monitor(id, didUpdateInboxCount: InboxCount(50), mode: .totalMessages)
         await Task.yield()
-        XCTAssertEqual(appState.totalBadgeCount, 50)
+        XCTAssertEqual(appState.menuBarBadgeText, "50")
 
         supervisor.monitor(id, didChangeStatus: .reauthRequired, error: "revoked")
         await Task.yield()
-        XCTAssertEqual(appState.totalBadgeCount, 0)
+        XCTAssertNil(appState.menuBarBadgeText)
 
         supervisor.monitor(id, didChangeStatus: .connecting, error: nil)
         await Task.yield()
-        XCTAssertEqual(appState.totalBadgeCount, 0)
+        XCTAssertNil(appState.menuBarBadgeText)
     }
 
     func testUnmutingMarksDisabledAccounts() {
@@ -313,15 +366,19 @@ private extension InboxCountTests {
 
 private final class InboxCountRecorder: MailMonitorDelegate, @unchecked Sendable {
     private let lock = NSLock()
-    private var recorded: [Int] = []
+    private var recorded: [InboxCount] = []
 
     var counts: [Int] {
+        readings.map(\.value)
+    }
+
+    var readings: [InboxCount] {
         lock.withLock { recorded }
     }
 
     func monitor(_: UUID, didChangeStatus _: MonitorStatus, error _: String?) {}
 
-    func monitor(_: UUID, didUpdateInboxCount count: Int?, mode _: MenuBarBadgeMode) {
+    func monitor(_: UUID, didUpdateInboxCount count: InboxCount?, mode _: MenuBarBadgeMode) {
         guard let count else { return }
         lock.withLock { recorded.append(count) }
     }

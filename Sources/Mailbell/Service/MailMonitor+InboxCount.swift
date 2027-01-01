@@ -29,7 +29,7 @@ final class InboxTracker {
 
 extension MailMonitorDelegate {
     @MainActor func monitor(_: UUID, notificationResult _: NotificationPostResult) {}
-    func monitor(_: UUID, didUpdateInboxCount _: Int?, mode _: MenuBarBadgeMode) {}
+    func monitor(_: UUID, didUpdateInboxCount _: InboxCount?, mode _: MenuBarBadgeMode) {}
 }
 
 extension MailMonitor {
@@ -65,9 +65,9 @@ extension MailMonitor {
 
             _ = try await client.idle(timeout: idleTimeoutProvider(), onPush: { push in
                 handlePush(push, inbox: inbox, generation: generation)
-                return badgeMode == .unread || (inbox.hasArrivals && !muteNotifications)
+                return badgeMode.countsUnread || (inbox.hasArrivals && !muteNotifications)
             }, onStarted: onIdle)
-            if badgeMode == .unread {
+            if badgeMode.countsUnread {
                 inbox.isCountStale = true
             }
         }
@@ -90,7 +90,7 @@ extension MailMonitor {
         }
     }
 
-    private func notifyInboxCount(_ count: Int?, mode: MenuBarBadgeMode, generation: Int) {
+    private func notifyInboxCount(_ count: InboxCount?, mode: MenuBarBadgeMode, generation: Int) {
         guard runState.isCurrent(generation) else { return }
         delegate?.monitor(account.id, didUpdateInboxCount: count, mode: mode)
     }
@@ -99,17 +99,19 @@ extension MailMonitor {
     /// the session, so notifications keep working.
     private func syncCount(client: IMAPClient, inbox: InboxTracker, generation: Int) async throws {
         let mode = badgeMode
-        var count: Int?
+        var count: InboxCount?
         switch mode {
         case .off:
             break
         case .totalMessages:
-            count = inbox.messageCount
-        case .unread:
+            count = InboxCount(inbox.messageCount)
+        case .unread, .unreadAndTotal:
             do {
-                count = try await client.searchUnreadCount(
+                let unread = try await client.searchUnreadCount(
                     onPush: commandPushHandler(inbox: inbox, generation: generation)
                 )
+                // Read after the lookup, which can report arrivals and removals.
+                count = InboxCount(unread, total: mode == .unreadAndTotal ? inbox.messageCount : nil)
             } catch IMAPClient.IMAPError.commandRejected(let detail) {
                 Log.error("Inbox count unavailable: \(detail)")
             }
@@ -120,14 +122,14 @@ extension MailMonitor {
     private func handlePush(_ push: IMAPClient.IdleEvent, inbox: InboxTracker, generation: Int) {
         inbox.apply(push)
         guard push != .mailboxChanged, badgeMode == .totalMessages else { return }
-        notifyInboxCount(inbox.messageCount, mode: .totalMessages, generation: generation)
+        notifyInboxCount(InboxCount(inbox.messageCount), mode: .totalMessages, generation: generation)
     }
 
     /// Handles pushes that arrive while a command other than `IDLE` is running.
     func commandPushHandler(inbox: InboxTracker, generation: Int) -> (IMAPClient.IdleEvent) -> Void {
         { [self] push in
             handlePush(push, inbox: inbox, generation: generation)
-            if badgeMode == .unread { inbox.isCountStale = true }
+            if badgeMode.countsUnread { inbox.isCountStale = true }
         }
     }
 }

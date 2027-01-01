@@ -41,7 +41,7 @@ final class AccountSupervisor {
     var accounts: [MailAccount]
     var monitors: [UUID: MailMonitor] = [:]
     private var statuses: [UUID: MonitorStatus] = [:]
-    private var inboxCounts: [UUID: Int] = [:]
+    private var inboxCounts: [UUID: InboxCount] = [:]
     private var connectionErrors: [UUID: String] = [:]
     private var notificationErrors: [UUID: (current: String?, missed: Bool)] = [:]
     var webmailOpenErrors: [UUID: String] = [:]
@@ -360,7 +360,7 @@ extension AccountSupervisor: MailMonitorDelegate {
         return "Mailbell could not deliver some notifications. Open Gmail to check for new mail."
     }
 
-    nonisolated func monitor(_ accountID: UUID, didUpdateInboxCount count: Int?, mode: MenuBarBadgeMode) {
+    nonisolated func monitor(_ accountID: UUID, didUpdateInboxCount count: InboxCount?, mode: MenuBarBadgeMode) {
         Task { @MainActor [weak self] in
             // A count queued before a mode switch must not outlive it.
             guard let self, mode == self.badgeMode else { return }

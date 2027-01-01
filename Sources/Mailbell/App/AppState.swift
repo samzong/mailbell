@@ -56,12 +56,9 @@ final class AppState: ObservableObject {
 
     var hasAccounts: Bool { !accounts.isEmpty }
 
-    var totalBadgeCount: Int {
-        accounts.compactMap(\.visibleInboxCount).reduce(0, +)
-    }
-
     var menuBarBadgeText: String? {
-        totalBadgeCount > 0 ? "\(totalBadgeCount)" : nil
+        let count = InboxCount.sum(accounts.compactMap(\.visibleInboxCount))
+        return count.isZero ? nil : count.text
     }
 
     func signIn() {

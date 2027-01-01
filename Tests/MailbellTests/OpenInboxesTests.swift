@@ -101,6 +101,16 @@ final class OpenInboxesTests: XCTestCase {
         XCTAssertEqual(OpenInboxesCommands.commands(for: counterOff, badgeMode: .off), [openAll])
     }
 
+    func testReadMailDoesNotCountAsUnreadWhenTotalIsShown() {
+        let states = [state("a@example.com", count: 3, total: 40), state("b@example.com", count: 0, total: 7)]
+
+        XCTAssertEqual(InboxOpenPlan(states: states).accountIDs, [states[0].id])
+        XCTAssertEqual(
+            OpenInboxesCommands.commands(for: states, badgeMode: .unreadAndTotal).map(\.title),
+            ["Open Unread Inboxes", "Open All Inboxes"]
+        )
+    }
+
     func testCommandsOpenCountedOrAllInboxes() async {
         let accounts = ["a@example.com", "b@example.com"].map { MailAccount(providerID: .gmail, email: $0) }
         let opened = OpenedRecorder()
@@ -113,7 +123,7 @@ final class OpenInboxesTests: XCTestCase {
         supervisor.reconnectAllTask?.cancel()
         for (account, count) in zip(accounts, [0, 2]) {
             supervisor.monitor(account.id, didChangeStatus: .connected, error: nil)
-            supervisor.monitor(account.id, didUpdateInboxCount: count, mode: .unread)
+            supervisor.monitor(account.id, didUpdateInboxCount: InboxCount(count), mode: .unread)
         }
         await Task.yield()
 
@@ -232,13 +242,14 @@ final class OpenInboxesTests: XCTestCase {
     private func state(
         _ email: String,
         count: Int?,
+        total: Int? = nil,
         status: MonitorStatus = .connected,
         isEnabled: Bool = true
     ) -> AccountRuntimeState {
         AccountRuntimeState(
             account: MailAccount(providerID: .gmail, email: email, isEnabled: isEnabled),
             status: status,
-            inboxCount: count
+            inboxCount: count.map { InboxCount($0, total: total) }
         )
     }
 

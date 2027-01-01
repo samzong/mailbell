@@ -76,7 +76,9 @@ struct MenuContent: View {
     static func accountRowTitle(for state: AccountRuntimeState) -> String {
         let email = state.account.email
         guard state.account.isEnabled else { return "\(email) · Disabled" }
-        let title = state.visibleInboxCount.map { "\(email) (\($0))" } ?? email
+        let title = state.visibleInboxCount.map { count in
+            count.total == nil ? "\(email) (\(count.text))" : "\(email) · \(count.text)"
+        } ?? email
         if state.status == .connected || state.status == .connecting { return title }
         return "\(title) · \(state.status.menuLabel)"
     }
@@ -180,7 +182,7 @@ struct SettingsView: View {
                 }
                 .pickerStyle(.menu)
 
-                Text("Shows the summed count across enabled accounts beside the menu bar icon, hidden at 0.")
+                Text(appState.badgeMode.settingsCaption)
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
