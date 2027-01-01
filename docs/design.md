@@ -119,7 +119,7 @@ Mailbell requests the needed headers in one `BODY.PEEK` command. For mail from `
 
 Message previews are off by default. For an eligible notification, check the preference and notification permission before requesting the MIME structure. Use a partial `BODY.PEEK` request for at most 16384 encoded bytes of inline text. Prefer plain text and strip HTML locally without loading remote resources. Skip attachments. If the preview is unavailable, keep the subject in the notification body. Never log or persist previews or verification codes in Mailbell.
 
-When `otpx` finds one unambiguous verification code in the subject or enabled preview, Mailbell adds a Copy Code notification action. If the user selects Copy Code on an unlocked Mac, Mailbell writes the code to the local pasteboard. Mailbell marks the pasteboard item with `org.nspasteboard.ConcealedType` and `.currentHostOnly`. This action does not open Gmail or change window focus.
+When `otpx` finds one unambiguous verification code in the subject or enabled preview, Mailbell adds a Copy Code notification action. A number in the subject counts only next to code wording, such as `code is 482913`, so a year or a card ending is not copied. If the user selects Copy Code on an unlocked Mac, Mailbell writes the code to the local pasteboard. Mailbell marks the pasteboard item with `org.nspasteboard.ConcealedType` and `.currentHostOnly`. This action does not open Gmail or change window focus.
 
 ## State Machine
 

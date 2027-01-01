@@ -9,7 +9,7 @@ let package = Package(
     dependencies: [
         .package(
             url: "https://github.com/samzong/otpx.git",
-            revision: "c1728c9849d50ab32756bc24f359314174dd693e"
+            revision: "c657d13528e19b6af40830bcadd02e62d3ecd723"
         )
     ],
     targets: [
