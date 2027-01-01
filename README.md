@@ -25,7 +25,7 @@ Mailbell includes its Google Desktop OAuth client. Open Mailbell, choose `Add Go
 
 The app requests `https://mail.google.com/`, `openid`, and `email`. Gmail IMAP requires the full mail scope. Mailbell fetches only headers by default. If Google shows an unverified-app warning, review it and continue only if you trust this local build.
 
-The v0.0.4 download shows the sender and subject. In builds from the main branch, turn on **Settings → Behavior → Show message preview**. This setting applies to all accounts. Mailbell reads up to 4 KB from a text part without marking the message as read. If no preview is available, the notification still shows the subject.
+The v0.0.4 download shows the sender and subject. In builds from the main branch, turn on **Settings → Behavior → Show message preview**. This setting applies to all accounts. Mailbell reads up to 16 KB from a text part without marking the message as read. If no preview is available, the notification still shows the subject.
 
 For local development, set the OAuth values in the shell environment or create `.env` from `.env.example` before running `make run`, `make install`, or `make dmg`.
 
